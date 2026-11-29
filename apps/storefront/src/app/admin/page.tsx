@@ -27,7 +27,7 @@ import {
 
 import AdminProductsPage from "./products/page";
 import AdminOrdersPage from "./orders/page";
-import AdminInventoryPage from "./inventory/page";
+import AdminCategoriesPage from "./categories/page";
 
 const API = (
   process.env.NEXT_PUBLIC_API_BASE_URL ||
@@ -66,7 +66,7 @@ const MODULES: ModuleItem[] = [
   {
     id: "categories",
     title: "دسته‌بندی‌ها",
-    description: "ساختار دسته‌بندی محصولات",
+    description: "ثبت، ویرایش، تصاویر و ترتیب دسته‌بندی‌ها",
     href: "/admin/categories",
     icon: Layers,
   },
@@ -149,10 +149,9 @@ async function readJson(response: Response) {
     return response.json().catch(() => ({}));
   }
 
-  const text = await response.text().catch(() => "");
-
+  const responseText = await response.text().catch(() => "");
   throw new Error(
-    text.slice(0, 300) || `خطای HTTP ${response.status}`
+    responseText.slice(0, 300) || `خطای HTTP ${response.status}`
   );
 }
 
@@ -170,10 +169,7 @@ async function getCsrfToken(): Promise<string> {
     );
   }
 
-  const token =
-    data?.csrfToken ||
-    data?.csrf_token ||
-    "";
+  const token = data?.csrfToken || data?.csrf_token || "";
 
   if (!token) {
     throw new Error("توکن امنیتی دریافت نشد.");
@@ -213,7 +209,6 @@ export default function AdminDashboardPage() {
       setAdmin(data.user);
     } catch (e) {
       setAdmin(null);
-
       setError(
         e instanceof Error
           ? e.message
@@ -249,19 +244,15 @@ export default function AdminDashboardPage() {
 
       if (!response.ok) {
         const data = await readJson(response);
-
         throw new Error(
-          data?.detail ||
-          `خروج ناموفق بود: HTTP ${response.status}`
+          data?.detail || `خروج ناموفق بود: HTTP ${response.status}`
         );
       }
 
       window.location.href = "/";
     } catch (e) {
       setError(
-        e instanceof Error
-          ? e.message
-          : "خروج ناموفق بود."
+        e instanceof Error ? e.message : "خروج ناموفق بود."
       );
     } finally {
       setLogoutLoading(false);
@@ -272,15 +263,15 @@ export default function AdminDashboardPage() {
     setActive(id);
     setMobileMenu(false);
 
-    const embeddedModules = [
+    const integratedModules = [
       "overview",
       "products",
       "orders",
-      "inventory",
+      "categories",
     ];
 
-    if (!embeddedModules.includes(id)) {
-      const item = MODULES.find(module => module.id === id);
+    if (!integratedModules.includes(id)) {
+      const item = MODULES.find((module) => module.id === id);
 
       if (item) {
         window.location.href = item.href;
@@ -289,7 +280,7 @@ export default function AdminDashboardPage() {
   }
 
   const currentModule = MODULES.find(
-    item => item.id === active
+    (item) => item.id === active
   );
 
   if (checking) {
@@ -404,9 +395,7 @@ export default function AdminDashboardPage() {
 
               <div className="min-w-0">
                 <p className="truncate text-sm font-bold">
-                  {admin?.username ||
-                    admin?.name ||
-                    "مدیر فروشگاه"}
+                  {admin?.username || admin?.name || "مدیر فروشگاه"}
                 </p>
 
                 <p className="mt-1 text-[10px] text-emerald-300">
@@ -421,7 +410,7 @@ export default function AdminDashboardPage() {
               مدیریت فروشگاه
             </p>
 
-            {MODULES.map(item => {
+            {MODULES.map((item) => {
               const Icon = item.icon;
               const selected = active === item.id;
 
@@ -441,9 +430,7 @@ export default function AdminDashboardPage() {
                     {item.title}
                   </span>
 
-                  {selected && (
-                    <ChevronLeft size={15} />
-                  )}
+                  {selected && <ChevronLeft size={15} />}
                 </button>
               );
             })}
@@ -466,10 +453,7 @@ export default function AdminDashboardPage() {
               className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm text-red-300 hover:bg-red-500/10 disabled:opacity-50"
             >
               {logoutLoading ? (
-                <LoaderCircle
-                  size={17}
-                  className="animate-spin"
-                />
+                <LoaderCircle size={17} className="animate-spin" />
               ) : (
                 <LogOut size={17} />
               )}
@@ -529,9 +513,9 @@ export default function AdminDashboardPage() {
             <div className="min-w-0">
               <AdminOrdersPage />
             </div>
-          ) : active === "inventory" ? (
+          ) : active === "categories" ? (
             <div className="min-w-0">
-              <AdminInventoryPage />
+              <AdminCategoriesPage />
             </div>
           ) : (
             <div className="p-5 sm:p-8">
@@ -551,8 +535,8 @@ export default function AdminDashboardPage() {
 
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {MODULES.filter(
-                  item => item.id !== "overview"
-                ).map(item => {
+                  (item) => item.id !== "overview"
+                ).map((item) => {
                   const Icon = item.icon;
 
                   return (
