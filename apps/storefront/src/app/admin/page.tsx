@@ -28,6 +28,12 @@ import {
 import AdminProductsPage from "./products/page";
 import AdminOrdersPage from "./orders/page";
 import AdminCategoriesPage from "./categories/page";
+import AdminBrandsPage from "./brands/page";
+import AdminGalleryPage from "./gallery/page";
+import MediaAdminPage from "./media/page";
+import NavigationAdminPage from "./navigation/page";
+import AdminPageSections from "./pages/sections/page";
+import AdminThemesPage from "./design/themes/page";
 
 const API = (
   process.env.NEXT_PUBLIC_API_BASE_URL ||
@@ -142,6 +148,19 @@ const MODULES: ModuleItem[] = [
   },
 ];
 
+const INTEGRATED_MODULES = [
+  "overview",
+  "products",
+  "orders",
+  "categories",
+  "brands",
+  "gallery",
+  "media",
+  "themes",
+  "sections",
+  "navigation",
+];
+
 async function readJson(response: Response) {
   const contentType = response.headers.get("content-type") || "";
 
@@ -150,8 +169,10 @@ async function readJson(response: Response) {
   }
 
   const responseText = await response.text().catch(() => "");
+
   throw new Error(
-    responseText.slice(0, 300) || `خطای HTTP ${response.status}`
+    responseText.slice(0, 300) ||
+    `خطای HTTP ${response.status}`
   );
 }
 
@@ -244,15 +265,19 @@ export default function AdminDashboardPage() {
 
       if (!response.ok) {
         const data = await readJson(response);
+
         throw new Error(
-          data?.detail || `خروج ناموفق بود: HTTP ${response.status}`
+          data?.detail ||
+          `خروج ناموفق بود: HTTP ${response.status}`
         );
       }
 
       window.location.href = "/";
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "خروج ناموفق بود."
+        e instanceof Error
+          ? e.message
+          : "خروج ناموفق بود."
       );
     } finally {
       setLogoutLoading(false);
@@ -260,22 +285,17 @@ export default function AdminDashboardPage() {
   }
 
   function openModule(id: string) {
-    setActive(id);
     setMobileMenu(false);
 
-    const integratedModules = [
-      "overview",
-      "products",
-      "orders",
-      "categories",
-    ];
+    if (INTEGRATED_MODULES.includes(id)) {
+      setActive(id);
+      return;
+    }
 
-    if (!integratedModules.includes(id)) {
-      const item = MODULES.find((module) => module.id === id);
+    const item = MODULES.find((module) => module.id === id);
 
-      if (item) {
-        window.location.href = item.href;
-      }
+    if (item) {
+      window.location.href = item.href;
     }
   }
 
@@ -345,6 +365,108 @@ export default function AdminDashboardPage() {
         </div>
       </main>
     );
+  }
+
+  function renderActiveModule() {
+    switch (active) {
+      case "products":
+        return <AdminProductsPage />;
+
+      case "orders":
+        return <AdminOrdersPage />;
+
+      case "categories":
+        return <AdminCategoriesPage />;
+
+      case "brands":
+        return <AdminBrandsPage />;
+
+      case "gallery":
+        return <AdminGalleryPage />;
+
+      case "media":
+        return <MediaAdminPage />;
+
+      case "themes":
+        return <AdminThemesPage />;
+
+      case "sections":
+        return <AdminPageSections />;
+
+      case "navigation":
+        return <NavigationAdminPage />;
+
+      default:
+        return (
+          <div className="p-5 sm:p-8">
+            <div className="mb-8">
+              <p className="text-xs tracking-[.2em] text-[#bd9568]">
+                JALALI COSMETICS · GLOBAL ADMIN
+              </p>
+
+              <h1 className="mt-3 text-2xl font-black text-[#e4bd8c] sm:text-3xl">
+                خوش آمدید به مرکز مدیریت
+              </h1>
+
+              <p className="mt-3 text-sm leading-7 text-white/40">
+                از این بخش می‌توانید قسمت‌های مختلف فروشگاه را مدیریت کنید.
+              </p>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {MODULES.filter(
+                (item) => item.id !== "overview"
+              ).map((item) => {
+                const Icon = item.icon;
+
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => openModule(item.id)}
+                    className="group rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-5 text-right transition hover:border-[#bd9568]/60 hover:bg-[#1a1814]"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="rounded-xl border border-[#bd9568]/20 bg-[#bd9568]/10 p-3 text-[#e4bd8c]">
+                        <Icon size={22} />
+                      </div>
+
+                      <ChevronLeft
+                        size={18}
+                        className="text-white/20 transition group-hover:-translate-x-1 group-hover:text-[#e4bd8c]"
+                      />
+                    </div>
+
+                    <h3 className="mt-5 font-bold text-white">
+                      {item.title}
+                    </h3>
+
+                    <p className="mt-2 text-xs leading-6 text-white/40">
+                      {item.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-8 rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-5">
+              <div className="flex items-center gap-3 text-[#e4bd8c]">
+                <ShieldCheck size={20} />
+                <h3 className="font-bold">
+                  وضعیت نشست مدیریت
+                </h3>
+              </div>
+
+              <p className="mt-3 text-sm text-emerald-300">
+                حساب مدیر احراز هویت شده است.
+              </p>
+
+              <p className="mt-2 text-xs leading-6 text-white/40">
+                عملیات مدیریتی با نشست ورود و درخواست‌های دارای CSRF انجام می‌شوند.
+              </p>
+            </div>
+          </div>
+        );
+    }
   }
 
   return (
@@ -505,87 +627,9 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {active === "products" ? (
-            <div className="min-w-0">
-              <AdminProductsPage />
-            </div>
-          ) : active === "orders" ? (
-            <div className="min-w-0">
-              <AdminOrdersPage />
-            </div>
-          ) : active === "categories" ? (
-            <div className="min-w-0">
-              <AdminCategoriesPage />
-            </div>
-          ) : (
-            <div className="p-5 sm:p-8">
-              <div className="mb-8">
-                <p className="text-xs tracking-[.2em] text-[#bd9568]">
-                  JALALI COSMETICS · GLOBAL ADMIN
-                </p>
-
-                <h1 className="mt-3 text-2xl font-black text-[#e4bd8c] sm:text-3xl">
-                  خوش آمدید به مرکز مدیریت
-                </h1>
-
-                <p className="mt-3 text-sm leading-7 text-white/40">
-                  از این بخش می‌توانید قسمت‌های مختلف فروشگاه را مدیریت کنید.
-                </p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {MODULES.filter(
-                  (item) => item.id !== "overview"
-                ).map((item) => {
-                  const Icon = item.icon;
-
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => openModule(item.id)}
-                      className="group rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-5 text-right transition hover:border-[#bd9568]/60 hover:bg-[#1a1814]"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="rounded-xl border border-[#bd9568]/20 bg-[#bd9568]/10 p-3 text-[#e4bd8c]">
-                          <Icon size={22} />
-                        </div>
-
-                        <ChevronLeft
-                          size={18}
-                          className="text-white/20 transition group-hover:-translate-x-1 group-hover:text-[#e4bd8c]"
-                        />
-                      </div>
-
-                      <h3 className="mt-5 font-bold text-white">
-                        {item.title}
-                      </h3>
-
-                      <p className="mt-2 text-xs leading-6 text-white/40">
-                        {item.description}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-8 rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-5">
-                <div className="flex items-center gap-3 text-[#e4bd8c]">
-                  <ShieldCheck size={20} />
-                  <h3 className="font-bold">
-                    وضعیت نشست مدیریت
-                  </h3>
-                </div>
-
-                <p className="mt-3 text-sm text-emerald-300">
-                  حساب مدیر احراز هویت شده است.
-                </p>
-
-                <p className="mt-2 text-xs leading-6 text-white/40">
-                  عملیات مدیریتی با نشست ورود و درخواست‌های دارای CSRF انجام می‌شوند.
-                </p>
-              </div>
-            </div>
-          )}
+          <div className="min-w-0">
+            {renderActiveModule()}
+          </div>
         </section>
       </div>
     </main>
