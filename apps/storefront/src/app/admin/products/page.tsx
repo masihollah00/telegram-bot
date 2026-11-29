@@ -1,32 +1,12 @@
-
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent, ReactNode, ChangeEvent } from "react";
 import {
-  ArrowRight,
-  Package,
-  Plus,
-  Search,
-  RefreshCw,
-  Pencil,
-  Trash2,
-  X,
-  Save,
-  ImagePlus,
-  AlertTriangle,
-  CheckCircle2,
-  LoaderCircle,
-  Filter,
-  Boxes,
-  Eye,
-  EyeOff,
-  Star,
-  Tag,
-  Barcode,
-  ChevronRight,
-  ChevronLeft,
-  ExternalLink,
+  ArrowRight, Package, Plus, Search, RefreshCw, Pencil,
+  Trash2, X, Save, ImagePlus, AlertTriangle, CheckCircle2,
+  LoaderCircle, Filter, Boxes, Eye, EyeOff, Star, Tag,
+  Barcode, ChevronRight, ChevronLeft
 } from "lucide-react";
 
 // ============================================================
@@ -34,15 +14,18 @@ import {
 // ============================================================
 
 const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || ""
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  "https://jalali-backend.onrender.com"
 ).replace(/\/+$/, "");
 
 const AUTH_CSRF_URL = "/api/store/admin/auth/csrf/";
+const AUTH_ME_URL = "/api/store/admin/auth/me/";
 const PRODUCTS_URL = "/api/admin/store/products/products/";
 const CATEGORIES_URL = "/api/admin/store/products/categories/";
 const BRANDS_URL = "/api/admin/store/products/brands/";
 
 const PAGE_SIZE = 20;
+const MAX_IMAGE_SIZE = 8 * 1024 * 1024;
 
 // ============================================================
 // TYPES
@@ -65,7 +48,7 @@ type ProductBrand = {
 };
 
 type Product = {
-  id: string;
+  id: string | number;
   name: string;
   slug: string;
   sku: string;
@@ -155,29 +138,21 @@ function formatMoney(value: number | string | undefined) {
   return `${formatNumber(value)} تومان`;
 }
 
-function getCategoryId(
-  category: Product["category"]
-): string {
+function getCategoryId(category: Product["category"]): string {
   if (typeof category === "object" && category !== null) {
     return String(category.id);
   }
-
   return String(category || "");
 }
 
-function getBrandId(
-  brand: Product["brand"]
-): string {
+function getBrandId(brand: Product["brand"]): string {
   if (typeof brand === "object" && brand !== null) {
     return String(brand.id);
   }
-
   return String(brand || "");
 }
 
-function getImageUrl(
-  value?: string | null
-): string {
+function getImageUrl(value?: string | null): string {
   if (!value) return "";
 
   if (/^https?:\/\//i.test(value)) {
@@ -189,20 +164,30 @@ function getImageUrl(
   return `${API_BASE}${value.startsWith("/") ? "" : "/"}${value}`;
 }
 
-async function parseResponse<T>(
-  response: Response
-): Promise<T> {
-  const data = await response.json().catch(() => null);
+async function parseResponse<T>(response: Response): Promise<T> {
+  const contentType = response.headers.get("content-type") || "";
+  let data: any = null;
+
+  if (contentType.includes("application/json")) {
+    data = await response.json().catch(() => null);
+  } else {
+    const text = await response.text().catch(() => "");
+    data = text ? { detail: text.slice(0, 700) } : null;
+  }
 
   if (!response.ok) {
     const message =
       data?.detail ||
       data?.message ||
       data?.error ||
-      "درخواست ناموفق بود.";
+      `خطای سرور: HTTP ${response.status}`;
 
     if (typeof message === "string") {
-      throw new Error(message);
+      throw new Error(
+        message.length > 700
+          ? message.slice(0, 700)
+          : message
+      );
     }
 
     throw new Error(JSON.stringify(message));
@@ -213,12 +198,7 @@ async function parseResponse<T>(
 
 function unwrapList<T>(
   data: T[] | ListResult<T> | { data?: T[] }
-): {
-  items: T[];
-  count: number;
-  hasNext: boolean;
-  hasPrevious: boolean;
-} {
+) {
   if (Array.isArray(data)) {
     return {
       items: data,
@@ -228,9 +208,7 @@ function unwrapList<T>(
     };
   }
 
-  const result = data as ListResult<T> & {
-    data?: T[];
-  };
+  const result = data as ListResult<T> & { data?: T[] };
 
   const items = Array.isArray(result.results)
     ? result.results
@@ -247,9 +225,7 @@ function unwrapList<T>(
 }
 
 function makeForm(product?: Product): ProductForm {
-  if (!product) {
-    return { ...EMPTY_FORM };
-  }
+  if (!product) return { ...EMPTY_FORM };
 
   return {
     name: product.name || "",
@@ -266,9 +242,7 @@ function makeForm(product?: Product): ProductForm {
     minimum_order_quantity: String(
       product.minimum_order_quantity ?? 1
     ),
-    units_per_carton: String(
-      product.units_per_carton ?? 1
-    ),
+    units_per_carton: String(product.units_per_carton ?? 1),
     weight_grams: String(product.weight_grams ?? 0),
     is_active: Boolean(product.is_active),
     is_featured: Boolean(product.is_featured),
@@ -303,27 +277,19 @@ export default function AdminProductsPage() {
   const [hasPrevious, setHasPrevious] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingProduct, setEditingProduct] =
-    useState<Product | null>(null);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
-  const [form, setForm] = useState<ProductForm>({
-    ...EMPTY_FORM,
-  });
-
-  const [selectedImage, setSelectedImage] =
-    useState<File | null>(null);
-
+  const [form, setForm] = useState<ProductForm>({ ...EMPTY_FORM });
+  const [selectedImage, setSelectedImage] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState("");
 
-  // ----------------------------------------------------------
+  // ==========================================================
   // CSRF
-  // ----------------------------------------------------------
+  // ==========================================================
 
   const getCsrfToken = useCallback(async () => {
     if (!API_BASE) {
-      throw new Error(
-        "آدرس API تنظیم نشده است. NEXT_PUBLIC_API_BASE_URL را بررسی کن."
-      );
+      throw new Error("آدرس API تنظیم نشده است.");
     }
 
     const response = await fetch(
@@ -332,9 +298,7 @@ export default function AdminProductsPage() {
         method: "GET",
         credentials: "include",
         cache: "no-store",
-        headers: {
-          Accept: "application/json",
-        },
+        headers: { Accept: "application/json" },
       }
     );
 
@@ -343,39 +307,33 @@ export default function AdminProductsPage() {
       csrfToken?: string;
     }>(response);
 
-    if (!data.csrfToken) {
-      throw new Error(
-        "توکن امنیتی سرور دریافت نشد."
-      );
+    if (!data?.csrfToken) {
+      throw new Error("توکن امنیتی سرور دریافت نشد.");
     }
 
     return data.csrfToken;
   }, []);
 
-  // ----------------------------------------------------------
+  // ==========================================================
   // SESSION CHECK
-  // ----------------------------------------------------------
+  // ==========================================================
 
   const checkSession = useCallback(async () => {
     if (!API_BASE) {
       setAuthenticated(false);
       setLoading(false);
-      setError(
-        "آدرس API بک‌اند تنظیم نشده است."
-      );
+      setError("آدرس API بک‌اند تنظیم نشده است.");
       return false;
     }
 
     try {
       const response = await fetch(
-        `${API_BASE}/api/store/admin/auth/me/`,
+        `${API_BASE}${AUTH_ME_URL}`,
         {
           method: "GET",
           credentials: "include",
           cache: "no-store",
-          headers: {
-            Accept: "application/json",
-          },
+          headers: { Accept: "application/json" },
         }
       );
 
@@ -386,7 +344,6 @@ export default function AdminProductsPage() {
       );
 
       setAuthenticated(valid);
-
       return valid;
     } catch {
       setAuthenticated(false);
@@ -394,11 +351,13 @@ export default function AdminProductsPage() {
     }
   }, []);
 
-  // ----------------------------------------------------------
+  // ==========================================================
   // LOAD PRODUCTS
-  // ----------------------------------------------------------
+  // ==========================================================
 
   const loadProducts = useCallback(async () => {
+    if (!API_BASE) return;
+
     setLoading(true);
     setError("");
 
@@ -428,9 +387,7 @@ export default function AdminProductsPage() {
           method: "GET",
           credentials: "include",
           cache: "no-store",
-          headers: {
-            Accept: "application/json",
-          },
+          headers: { Accept: "application/json" },
         }
       );
 
@@ -446,6 +403,10 @@ export default function AdminProductsPage() {
       setHasPrevious(result.hasPrevious);
     } catch (err) {
       setProducts([]);
+      setTotalCount(0);
+      setHasNext(false);
+      setHasPrevious(false);
+
       setError(
         err instanceof Error
           ? err.message
@@ -454,61 +415,51 @@ export default function AdminProductsPage() {
     } finally {
       setLoading(false);
     }
-  }, [
-    page,
-    search,
-    activeFilter,
-    categoryFilter,
-  ]);
+  }, [page, search, activeFilter, categoryFilter]);
 
-  // ----------------------------------------------------------
+  // ==========================================================
   // LOAD CATEGORIES AND BRANDS
-  // ----------------------------------------------------------
+  // ==========================================================
 
-  const loadCategoriesAndBrands = useCallback(
-    async () => {
-      try {
-        const [categoryResponse, brandResponse] =
-          await Promise.all([
-            fetch(`${API_BASE}${CATEGORIES_URL}`, {
-              credentials: "include",
-              cache: "no-store",
-            }),
-            fetch(`${API_BASE}${BRANDS_URL}`, {
-              credentials: "include",
-              cache: "no-store",
-            }),
-          ]);
+  const loadCategoriesAndBrands = useCallback(async () => {
+    if (!API_BASE) return;
 
-        const categoryData = await parseResponse<
-          ProductCategory[] | ListResult<ProductCategory>
-        >(categoryResponse);
+    try {
+      const [categoryResponse, brandResponse] = await Promise.all([
+        fetch(`${API_BASE}${CATEGORIES_URL}`, {
+          credentials: "include",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        }),
+        fetch(`${API_BASE}${BRANDS_URL}`, {
+          credentials: "include",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        }),
+      ]);
 
-        const brandData = await parseResponse<
-          ProductBrand[] | ListResult<ProductBrand>
-        >(brandResponse);
+      const categoryData = await parseResponse<
+        ProductCategory[] | ListResult<ProductCategory>
+      >(categoryResponse);
 
-        setCategories(
-          unwrapList(categoryData).items
-        );
+      const brandData = await parseResponse<
+        ProductBrand[] | ListResult<ProductBrand>
+      >(brandResponse);
 
-        setBrands(
-          unwrapList(brandData).items
-        );
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "دریافت دسته‌بندی‌ها و برندها ناموفق بود."
-        );
-      }
-    },
-    []
-  );
+      setCategories(unwrapList(categoryData).items);
+      setBrands(unwrapList(brandData).items);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "دریافت دسته‌بندی‌ها و برندها ناموفق بود."
+      );
+    }
+  }, []);
 
-  // ----------------------------------------------------------
+  // ==========================================================
   // INITIALIZATION
-  // ----------------------------------------------------------
+  // ==========================================================
 
   useEffect(() => {
     let mounted = true;
@@ -520,10 +471,6 @@ export default function AdminProductsPage() {
 
       if (valid) {
         await loadCategoriesAndBrands();
-
-        if (mounted) {
-          await loadProducts();
-        }
       } else {
         setLoading(false);
       }
@@ -534,15 +481,10 @@ export default function AdminProductsPage() {
     return () => {
       mounted = false;
     };
-  }, [
-    checkSession,
-    loadCategoriesAndBrands,
-    loadProducts,
-  ]);
+  }, [checkSession, loadCategoriesAndBrands]);
 
-  // ----------------------------------------------------------
-  // FILTER EFFECT
-  // ----------------------------------------------------------
+  // دریافت محصولات فقط از این افکت انجام می‌شود.
+  // بنابراین هنگام ورود، درخواست تکراری ایجاد نمی‌شود.
 
   useEffect(() => {
     if (authenticated !== true) return;
@@ -557,9 +499,20 @@ export default function AdminProductsPage() {
     loadProducts,
   ]);
 
-  // ----------------------------------------------------------
-  // OPEN CREATE MODAL
-  // ----------------------------------------------------------
+  // آزادسازی آدرس تصاویر موقت
+  useEffect(() => {
+    if (!imagePreview.startsWith("blob:")) return;
+
+    const currentPreview = imagePreview;
+
+    return () => {
+      URL.revokeObjectURL(currentPreview);
+    };
+  }, [imagePreview]);
+
+  // ==========================================================
+  // MODALS
+  // ==========================================================
 
   function openCreateModal() {
     setEditingProduct(null);
@@ -571,25 +524,15 @@ export default function AdminProductsPage() {
     setModalOpen(true);
   }
 
-  // ----------------------------------------------------------
-  // OPEN EDIT MODAL
-  // ----------------------------------------------------------
-
   function openEditModal(product: Product) {
     setEditingProduct(product);
     setForm(makeForm(product));
     setSelectedImage(null);
-    setImagePreview(
-      getImageUrl(product.image)
-    );
+    setImagePreview(getImageUrl(product.image));
     setError("");
     setSuccess("");
     setModalOpen(true);
   }
-
-  // ----------------------------------------------------------
-  // CLOSE MODAL
-  // ----------------------------------------------------------
 
   function closeModal() {
     if (saving) return;
@@ -600,9 +543,9 @@ export default function AdminProductsPage() {
     setImagePreview("");
   }
 
-  // ----------------------------------------------------------
+  // ==========================================================
   // FORM UPDATE
-  // ----------------------------------------------------------
+  // ==========================================================
 
   function updateField<K extends keyof ProductForm>(
     key: K,
@@ -614,12 +557,12 @@ export default function AdminProductsPage() {
     }));
   }
 
-  // ----------------------------------------------------------
+  // ==========================================================
   // IMAGE SELECTION
-  // ----------------------------------------------------------
+  // ==========================================================
 
   function handleImageSelection(
-    event: React.ChangeEvent<HTMLInputElement>
+    event: ChangeEvent<HTMLInputElement>
   ) {
     const file = event.target.files?.[0];
 
@@ -627,11 +570,13 @@ export default function AdminProductsPage() {
 
     if (!file.type.startsWith("image/")) {
       setError("فایل انتخاب‌شده تصویر معتبر نیست.");
+      event.target.value = "";
       return;
     }
 
-    if (file.size > 8 * 1024 * 1024) {
+    if (file.size > MAX_IMAGE_SIZE) {
       setError("حجم تصویر نباید بیشتر از ۸ مگابایت باشد.");
+      event.target.value = "";
       return;
     }
 
@@ -640,9 +585,9 @@ export default function AdminProductsPage() {
     setError("");
   }
 
-  // ----------------------------------------------------------
-  // VALIDATE FORM
-  // ----------------------------------------------------------
+  // ==========================================================
+  // VALIDATION
+  // ==========================================================
 
   function validateForm() {
     if (!form.name.trim()) {
@@ -668,58 +613,38 @@ export default function AdminProductsPage() {
     const carton = Number(form.units_per_carton);
     const weight = Number(form.weight_grams);
 
-    if (
-      !Number.isFinite(publicPrice) ||
-      publicPrice < 0
-    ) {
+    if (!Number.isFinite(publicPrice) || publicPrice < 0) {
       return "قیمت فروش معتبر نیست.";
     }
 
-    if (
-      !Number.isFinite(costPrice) ||
-      costPrice < 0
-    ) {
+    if (!Number.isFinite(costPrice) || costPrice < 0) {
       return "قیمت خرید معتبر نیست.";
     }
 
-    if (
-      !Number.isInteger(stock) ||
-      stock < 0
-    ) {
+    if (!Number.isInteger(stock) || stock < 0) {
       return "موجودی باید عدد صحیح و غیرمنفی باشد.";
     }
 
-    if (
-      !Number.isInteger(minimum) ||
-      minimum < 1
-    ) {
+    if (!Number.isInteger(minimum) || minimum < 1) {
       return "حداقل تعداد سفارش باید حداقل یک باشد.";
     }
 
-    if (
-      !Number.isInteger(carton) ||
-      carton < 1
-    ) {
+    if (!Number.isInteger(carton) || carton < 1) {
       return "تعداد در کارتن باید حداقل یک باشد.";
     }
 
-    if (
-      !Number.isInteger(weight) ||
-      weight < 0
-    ) {
+    if (!Number.isInteger(weight) || weight < 0) {
       return "وزن محصول معتبر نیست.";
     }
 
     return "";
   }
 
-  // ----------------------------------------------------------
-  // CREATE / UPDATE PRODUCT
-  // ----------------------------------------------------------
+  // ==========================================================
+  // CREATE / UPDATE
+  // ==========================================================
 
-  async function saveProduct(
-    event: FormEvent<HTMLFormElement>
-  ) {
+  async function saveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     setError("");
@@ -736,14 +661,12 @@ export default function AdminProductsPage() {
 
     try {
       const csrfToken = await getCsrfToken();
-
       const body = new FormData();
 
       body.append("name", form.name.trim());
       body.append("slug", form.slug.trim());
       body.append("sku", form.sku.trim().toUpperCase());
       body.append("barcode", form.barcode.trim());
-
       body.append("category", form.category);
       body.append("brand", form.brand || "");
 
@@ -752,11 +675,7 @@ export default function AdminProductsPage() {
         form.short_description.trim()
       );
 
-      body.append(
-        "description",
-        form.description.trim()
-      );
-
+      body.append("description", form.description.trim());
       body.append("public_price", form.public_price);
       body.append("cost_price", form.cost_price);
       body.append("stock_quantity", form.stock_quantity);
@@ -766,32 +685,12 @@ export default function AdminProductsPage() {
         form.minimum_order_quantity
       );
 
-      body.append(
-        "units_per_carton",
-        form.units_per_carton
-      );
-
+      body.append("units_per_carton", form.units_per_carton);
       body.append("weight_grams", form.weight_grams);
-
-      body.append(
-        "is_active",
-        String(form.is_active)
-      );
-
-      body.append(
-        "is_featured",
-        String(form.is_featured)
-      );
-
-      body.append(
-        "seo_title",
-        form.seo_title.trim()
-      );
-
-      body.append(
-        "seo_description",
-        form.seo_description.trim()
-      );
+      body.append("is_active", String(form.is_active));
+      body.append("is_featured", String(form.is_featured));
+      body.append("seo_title", form.seo_title.trim());
+      body.append("seo_description", form.seo_description.trim());
 
       if (selectedImage) {
         body.append("image", selectedImage);
@@ -839,9 +738,9 @@ export default function AdminProductsPage() {
     }
   }
 
-  // ----------------------------------------------------------
-  // DELETE PRODUCT
-  // ----------------------------------------------------------
+  // ==========================================================
+  // DELETE
+  // ==========================================================
 
   async function deleteProduct(product: Product) {
     const confirmed = window.confirm(
@@ -873,9 +772,7 @@ export default function AdminProductsPage() {
         await parseResponse(response);
       }
 
-      setSuccess(
-        `محصول «${product.name}» حذف شد.`
-      );
+      setSuccess(`محصول «${product.name}» حذف شد.`);
 
       await loadProducts();
     } catch (err) {
@@ -887,9 +784,23 @@ export default function AdminProductsPage() {
     }
   }
 
-  // ----------------------------------------------------------
+  // ==========================================================
   // AUTHENTICATION SCREEN
-  // ----------------------------------------------------------
+  // ==========================================================
+
+  if (authenticated === null && loading) {
+    return (
+      <main
+        dir="rtl"
+        className="flex min-h-screen items-center justify-center bg-[#080808] text-white"
+      >
+        <div className="flex items-center gap-3 text-sm text-white/60">
+          <LoaderCircle className="animate-spin text-[#e4bd8c]" />
+          در حال بررسی دسترسی مدیر...
+        </div>
+      </main>
+    );
+  }
 
   if (authenticated === false) {
     return (
@@ -922,9 +833,9 @@ export default function AdminProductsPage() {
     );
   }
 
-  // ----------------------------------------------------------
-  // PAGE
-  // ----------------------------------------------------------
+  // ==========================================================
+  // MAIN PAGE
+  // ==========================================================
 
   return (
     <main
@@ -945,7 +856,6 @@ export default function AdminProductsPage() {
               <h1 className="text-2xl font-black text-[#e4bd8c]">
                 مدیریت محصولات
               </h1>
-
               <p className="mt-2 text-xs text-white/40">
                 مرکز کنترل محصولات، قیمت‌ها و موجودی انبار JALALI
               </p>
@@ -1033,7 +943,6 @@ export default function AdminProductsPage() {
         <section className="mb-6 rounded-[24px] border border-[#bd9568]/20 bg-[#141311] p-5">
           <div className="mb-4 flex items-center gap-2 text-[#e4bd8c]">
             <Filter size={18} />
-
             <h2 className="text-sm font-bold">
               جست‌وجو و فیلتر محصولات
             </h2>
@@ -1041,10 +950,7 @@ export default function AdminProductsPage() {
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/30 px-4">
-              <Search
-                size={18}
-                className="shrink-0 text-[#bd9568]"
-              />
+              <Search size={18} className="shrink-0 text-[#bd9568]" />
 
               <input
                 value={search}
@@ -1081,10 +987,7 @@ export default function AdminProductsPage() {
               <option value="">تمام دسته‌بندی‌ها</option>
 
               {categories.map((category) => (
-                <option
-                  key={category.id}
-                  value={category.slug}
-                >
+                <option key={category.id} value={category.slug}>
                   {category.name}
                 </option>
               ))}
@@ -1100,7 +1003,6 @@ export default function AdminProductsPage() {
               <h2 className="font-bold text-[#e4bd8c]">
                 فهرست محصولات
               </h2>
-
               <p className="mt-1 text-[11px] text-white/35">
                 اطلاعات از API مدیریتی بک‌اند دریافت می‌شود.
               </p>
@@ -1117,7 +1019,6 @@ export default function AdminProductsPage() {
                 size={23}
                 className="animate-spin text-[#e4bd8c]"
               />
-
               در حال دریافت محصولات...
             </div>
           ) : products.length === 0 ? (
@@ -1126,9 +1027,7 @@ export default function AdminProductsPage() {
                 <Package size={28} />
               </div>
 
-              <p className="font-bold">
-                محصولی پیدا نشد
-              </p>
+              <p className="font-bold">محصولی پیدا نشد</p>
 
               <p className="text-xs text-white/40">
                 جست‌وجو یا فیلترها را تغییر بده یا محصول جدید ثبت کن.
@@ -1149,33 +1048,13 @@ export default function AdminProductsPage() {
                 <table className="w-full min-w-[900px] text-right">
                   <thead>
                     <tr className="border-b border-white/10 bg-black/20 text-[11px] text-white/45">
-                      <th className="px-5 py-4 font-medium">
-                        محصول
-                      </th>
-
-                      <th className="px-4 py-4 font-medium">
-                        کد محصول
-                      </th>
-
-                      <th className="px-4 py-4 font-medium">
-                        دسته‌بندی
-                      </th>
-
-                      <th className="px-4 py-4 font-medium">
-                        قیمت فروش
-                      </th>
-
-                      <th className="px-4 py-4 font-medium">
-                        موجودی
-                      </th>
-
-                      <th className="px-4 py-4 font-medium">
-                        وضعیت
-                      </th>
-
-                      <th className="px-5 py-4 text-center font-medium">
-                        عملیات
-                      </th>
+                      <th className="px-5 py-4 font-medium">محصول</th>
+                      <th className="px-4 py-4 font-medium">کد محصول</th>
+                      <th className="px-4 py-4 font-medium">دسته‌بندی</th>
+                      <th className="px-4 py-4 font-medium">قیمت فروش</th>
+                      <th className="px-4 py-4 font-medium">موجودی</th>
+                      <th className="px-4 py-4 font-medium">وضعیت</th>
+                      <th className="px-5 py-4 text-center font-medium">عملیات</th>
                     </tr>
                   </thead>
 
@@ -1262,9 +1141,7 @@ export default function AdminProductsPage() {
                                   : "rounded-full border border-red-500/20 bg-red-500/10 px-3 py-1.5 text-[10px] text-red-300"
                               }
                             >
-                              {product.is_active
-                                ? "فعال"
-                                : "غیرفعال"}
+                              {product.is_active ? "فعال" : "غیرفعال"}
                             </span>
                           </td>
 
@@ -1272,9 +1149,7 @@ export default function AdminProductsPage() {
                             <div className="flex items-center justify-center gap-2">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  openEditModal(product)
-                                }
+                                onClick={() => openEditModal(product)}
                                 title="ویرایش محصول"
                                 className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#bd9568]/20 text-[#e4bd8c] transition hover:bg-[#bd9568]/10"
                               >
@@ -1283,9 +1158,7 @@ export default function AdminProductsPage() {
 
                               <button
                                 type="button"
-                                onClick={() =>
-                                  deleteProduct(product)
-                                }
+                                onClick={() => deleteProduct(product)}
                                 title="حذف محصول"
                                 className="flex h-9 w-9 items-center justify-center rounded-lg border border-red-500/20 text-red-300 transition hover:bg-red-500/10"
                               >
@@ -1312,9 +1185,7 @@ export default function AdminProductsPage() {
                     type="button"
                     disabled={!hasPrevious || page <= 1}
                     onClick={() =>
-                      setPage((previous) =>
-                        Math.max(1, previous - 1)
-                      )
+                      setPage((previous) => Math.max(1, previous - 1))
                     }
                     className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-xs text-white/65 disabled:opacity-30"
                   >
@@ -1329,9 +1200,7 @@ export default function AdminProductsPage() {
                   <button
                     type="button"
                     disabled={!hasNext}
-                    onClick={() =>
-                      setPage((previous) => previous + 1)
-                    }
+                    onClick={() => setPage((previous) => previous + 1)}
                     className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-xs text-white/65 disabled:opacity-30"
                   >
                     بعدی
@@ -1343,7 +1212,7 @@ export default function AdminProductsPage() {
           )}
         </section>
 
-        {/* CATEGORY AND BRAND INFORMATION */}
+        {/* CATEGORIES AND BRANDS */}
 
         <section className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
           <SmallCollectionCard
@@ -1382,18 +1251,12 @@ export default function AdminProductsPage() {
             <div className="flex items-center justify-between gap-3 border-b border-white/10 p-5 sm:p-6">
               <div className="flex items-center gap-3">
                 <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#bd9568]/20 bg-[#bd9568]/10 text-[#e4bd8c]">
-                  {editingProduct ? (
-                    <Pencil size={20} />
-                  ) : (
-                    <Plus size={21} />
-                  )}
+                  {editingProduct ? <Pencil size={20} /> : <Plus size={21} />}
                 </div>
 
                 <div>
                   <h2 className="font-bold text-[#e4bd8c]">
-                    {editingProduct
-                      ? "ویرایش محصول"
-                      : "ثبت محصول جدید"}
+                    {editingProduct ? "ویرایش محصول" : "ثبت محصول جدید"}
                   </h2>
 
                   <p className="mt-1 text-[10px] text-white/40">
@@ -1414,10 +1277,7 @@ export default function AdminProductsPage() {
 
             {/* MODAL FORM */}
 
-            <form
-              onSubmit={saveProduct}
-              className="space-y-7 p-5 sm:p-7"
-            >
+            <form onSubmit={saveProduct} className="space-y-7 p-5 sm:p-7">
               {error && (
                 <Message
                   type="error"
@@ -1428,17 +1288,12 @@ export default function AdminProductsPage() {
 
               {/* BASIC INFORMATION */}
 
-              <FormSection
-                title="اطلاعات اصلی محصول"
-                icon={<Package size={18} />}
-              >
+              <FormSection title="اطلاعات اصلی محصول" icon={<Package size={18} />}>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <Field label="نام محصول" required>
                     <input
                       value={form.name}
-                      onChange={(event) =>
-                        updateField("name", event.target.value)
-                      }
+                      onChange={(event) => updateField("name", event.target.value)}
                       className="form-input"
                       placeholder="نام کامل محصول"
                       required
@@ -1448,9 +1303,7 @@ export default function AdminProductsPage() {
                   <Field label="شناسه آدرس (Slug)" required>
                     <input
                       value={form.slug}
-                      onChange={(event) =>
-                        updateField("slug", event.target.value)
-                      }
+                      onChange={(event) => updateField("slug", event.target.value)}
                       dir="ltr"
                       className="form-input text-left"
                       placeholder="product-name"
@@ -1461,9 +1314,7 @@ export default function AdminProductsPage() {
                   <Field label="کد محصول (SKU)" required>
                     <input
                       value={form.sku}
-                      onChange={(event) =>
-                        updateField("sku", event.target.value)
-                      }
+                      onChange={(event) => updateField("sku", event.target.value)}
                       dir="ltr"
                       className="form-input text-left"
                       placeholder="JALALI-001"
@@ -1474,9 +1325,7 @@ export default function AdminProductsPage() {
                   <Field label="بارکد">
                     <input
                       value={form.barcode}
-                      onChange={(event) =>
-                        updateField("barcode", event.target.value)
-                      }
+                      onChange={(event) => updateField("barcode", event.target.value)}
                       dir="ltr"
                       className="form-input text-left"
                       placeholder="Barcode"
@@ -1486,21 +1335,13 @@ export default function AdminProductsPage() {
                   <Field label="دسته‌بندی" required>
                     <select
                       value={form.category}
-                      onChange={(event) =>
-                        updateField("category", event.target.value)
-                      }
+                      onChange={(event) => updateField("category", event.target.value)}
                       className="form-input"
                       required
                     >
-                      <option value="">
-                        انتخاب دسته‌بندی
-                      </option>
-
+                      <option value="">انتخاب دسته‌بندی</option>
                       {categories.map((category) => (
-                        <option
-                          key={category.id}
-                          value={category.id}
-                        >
+                        <option key={category.id} value={category.id}>
                           {category.name}
                         </option>
                       ))}
@@ -1510,20 +1351,12 @@ export default function AdminProductsPage() {
                   <Field label="برند">
                     <select
                       value={form.brand}
-                      onChange={(event) =>
-                        updateField("brand", event.target.value)
-                      }
+                      onChange={(event) => updateField("brand", event.target.value)}
                       className="form-input"
                     >
-                      <option value="">
-                        بدون برند
-                      </option>
-
+                      <option value="">بدون برند</option>
                       {brands.map((brand) => (
-                        <option
-                          key={brand.id}
-                          value={brand.id}
-                        >
+                        <option key={brand.id} value={brand.id}>
                           {brand.name}
                         </option>
                       ))}
@@ -1534,10 +1367,7 @@ export default function AdminProductsPage() {
 
               {/* IMAGE */}
 
-              <FormSection
-                title="تصویر اصلی محصول"
-                icon={<ImagePlus size={18} />}
-              >
+              <FormSection title="تصویر اصلی محصول" icon={<ImagePlus size={18} />}>
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-[180px_1fr]">
                   <div className="flex aspect-square items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black/30">
                     {imagePreview ? (
@@ -1549,9 +1379,7 @@ export default function AdminProductsPage() {
                     ) : (
                       <div className="flex flex-col items-center gap-2 text-white/25">
                         <ImagePlus size={34} />
-                        <span className="text-[10px]">
-                          بدون تصویر
-                        </span>
+                        <span className="text-[10px]">بدون تصویر</span>
                       </div>
                     )}
                   </div>
@@ -1585,19 +1413,13 @@ export default function AdminProductsPage() {
 
               {/* DESCRIPTION */}
 
-              <FormSection
-                title="توضیحات محصول"
-                icon={<Tag size={18} />}
-              >
+              <FormSection title="توضیحات محصول" icon={<Tag size={18} />}>
                 <div className="space-y-4">
                   <Field label="توضیح کوتاه">
                     <input
                       value={form.short_description}
                       onChange={(event) =>
-                        updateField(
-                          "short_description",
-                          event.target.value
-                        )
+                        updateField("short_description", event.target.value)
                       }
                       className="form-input"
                       placeholder="توضیح مختصر برای نمایش در کارت محصول"
@@ -1609,10 +1431,7 @@ export default function AdminProductsPage() {
                     <textarea
                       value={form.description}
                       onChange={(event) =>
-                        updateField(
-                          "description",
-                          event.target.value
-                        )
+                        updateField("description", event.target.value)
                       }
                       className="form-input min-h-32 resize-y"
                       placeholder="توضیحات کامل، ویژگی‌ها و مشخصات محصول..."
@@ -1623,10 +1442,7 @@ export default function AdminProductsPage() {
 
               {/* PRICES */}
 
-              <FormSection
-                title="قیمت‌گذاری"
-                icon={<Tag size={18} />}
-              >
+              <FormSection title="قیمت‌گذاری" icon={<Tag size={18} />}>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <Field label="قیمت فروش عمومی (تومان)" required>
                     <input
@@ -1634,10 +1450,7 @@ export default function AdminProductsPage() {
                       min="0"
                       value={form.public_price}
                       onChange={(event) =>
-                        updateField(
-                          "public_price",
-                          event.target.value
-                        )
+                        updateField("public_price", event.target.value)
                       }
                       className="form-input"
                       required
@@ -1650,10 +1463,7 @@ export default function AdminProductsPage() {
                       min="0"
                       value={form.cost_price}
                       onChange={(event) =>
-                        updateField(
-                          "cost_price",
-                          event.target.value
-                        )
+                        updateField("cost_price", event.target.value)
                       }
                       className="form-input"
                     />
@@ -1663,10 +1473,7 @@ export default function AdminProductsPage() {
 
               {/* INVENTORY */}
 
-              <FormSection
-                title="مدیریت موجودی و سفارش"
-                icon={<Boxes size={18} />}
-              >
+              <FormSection title="مدیریت موجودی و سفارش" icon={<Boxes size={18} />}>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <Field label="موجودی انبار">
                     <input
@@ -1675,10 +1482,7 @@ export default function AdminProductsPage() {
                       step="1"
                       value={form.stock_quantity}
                       onChange={(event) =>
-                        updateField(
-                          "stock_quantity",
-                          event.target.value
-                        )
+                        updateField("stock_quantity", event.target.value)
                       }
                       className="form-input"
                     />
@@ -1691,10 +1495,7 @@ export default function AdminProductsPage() {
                       step="1"
                       value={form.minimum_order_quantity}
                       onChange={(event) =>
-                        updateField(
-                          "minimum_order_quantity",
-                          event.target.value
-                        )
+                        updateField("minimum_order_quantity", event.target.value)
                       }
                       className="form-input"
                     />
@@ -1707,10 +1508,7 @@ export default function AdminProductsPage() {
                       step="1"
                       value={form.units_per_carton}
                       onChange={(event) =>
-                        updateField(
-                          "units_per_carton",
-                          event.target.value
-                        )
+                        updateField("units_per_carton", event.target.value)
                       }
                       className="form-input"
                     />
@@ -1723,10 +1521,7 @@ export default function AdminProductsPage() {
                       step="1"
                       value={form.weight_grams}
                       onChange={(event) =>
-                        updateField(
-                          "weight_grams",
-                          event.target.value
-                        )
+                        updateField("weight_grams", event.target.value)
                       }
                       className="form-input"
                     />
@@ -1740,19 +1535,13 @@ export default function AdminProductsPage() {
 
               {/* SEO */}
 
-              <FormSection
-                title="تنظیمات موتورهای جست‌وجو"
-                icon={<Barcode size={18} />}
-              >
+              <FormSection title="تنظیمات موتورهای جست‌وجو" icon={<Barcode size={18} />}>
                 <div className="space-y-4">
                   <Field label="عنوان سئو">
                     <input
                       value={form.seo_title}
                       onChange={(event) =>
-                        updateField(
-                          "seo_title",
-                          event.target.value
-                        )
+                        updateField("seo_title", event.target.value)
                       }
                       className="form-input"
                       maxLength={220}
@@ -1763,10 +1552,7 @@ export default function AdminProductsPage() {
                     <textarea
                       value={form.seo_description}
                       onChange={(event) =>
-                        updateField(
-                          "seo_description",
-                          event.target.value
-                        )
+                        updateField("seo_description", event.target.value)
                       }
                       className="form-input min-h-24 resize-y"
                       maxLength={320}
@@ -1777,32 +1563,25 @@ export default function AdminProductsPage() {
 
               {/* VISIBILITY */}
 
-              <FormSection
-                title="وضعیت انتشار"
-                icon={<Eye size={18} />}
-              >
+              <FormSection title="وضعیت انتشار" icon={<Eye size={18} />}>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <ToggleField
                     title="فعال در فروشگاه"
                     description="محصول در فروشگاه عمومی قابل نمایش باشد."
                     checked={form.is_active}
-                    onChange={(value) =>
-                      updateField("is_active", value)
-                    }
+                    onChange={(value) => updateField("is_active", value)}
                   />
 
                   <ToggleField
                     title="محصول ویژه"
                     description="محصول به‌عنوان محصول ویژه علامت‌گذاری شود."
                     checked={form.is_featured}
-                    onChange={(value) =>
-                      updateField("is_featured", value)
-                    }
+                    onChange={(value) => updateField("is_featured", value)}
                   />
                 </div>
               </FormSection>
 
-              {/* FORM FOOTER */}
+              {/* FOOTER */}
 
               <div className="flex flex-col-reverse gap-3 border-t border-white/10 pt-5 sm:flex-row sm:justify-end">
                 <button
@@ -1820,10 +1599,7 @@ export default function AdminProductsPage() {
                   className="flex items-center justify-center gap-3 rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] px-8 py-4 text-sm font-bold text-black transition hover:brightness-110 disabled:opacity-50"
                 >
                   {saving ? (
-                    <LoaderCircle
-                      size={19}
-                      className="animate-spin"
-                    />
+                    <LoaderCircle size={19} className="animate-spin" />
                   ) : (
                     <Save size={19} />
                   )}
@@ -1899,15 +1675,9 @@ function Message({
     >
       <div className="flex items-start gap-2">
         {isError ? (
-          <AlertTriangle
-            size={17}
-            className="mt-1 shrink-0"
-          />
+          <AlertTriangle size={17} className="mt-1 shrink-0" />
         ) : (
-          <CheckCircle2
-            size={17}
-            className="mt-1 shrink-0"
-          />
+          <CheckCircle2 size={17} className="mt-1 shrink-0" />
         )}
 
         <span>{message}</span>
@@ -1938,13 +1708,8 @@ function SummaryCard({
   return (
     <div className="rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-5">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-white/45">
-          {title}
-        </span>
-
-        <span className="text-[#e4bd8c]">
-          {icon}
-        </span>
+        <span className="text-xs text-white/45">{title}</span>
+        <span className="text-[#e4bd8c]">{icon}</span>
       </div>
 
       <p className="mt-4 text-2xl font-black text-[#e4bd8c]">
@@ -1967,14 +1732,8 @@ function Field({
     <label className="block min-w-0">
       <span className="mb-2 block text-xs text-white/60">
         {label}
-
-        {required && (
-          <span className="mr-1 text-red-300">
-            *
-          </span>
-        )}
+        {required && <span className="mr-1 text-red-300">*</span>}
       </span>
-
       {children}
     </label>
   );
@@ -1993,12 +1752,8 @@ function FormSection({
     <section>
       <div className="mb-4 flex items-center gap-2 text-[#e4bd8c]">
         {icon}
-
-        <h3 className="text-sm font-bold">
-          {title}
-        </h3>
+        <h3 className="text-sm font-bold">{title}</h3>
       </div>
-
       {children}
     </section>
   );
@@ -2018,10 +1773,7 @@ function ToggleField({
   return (
     <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/10 bg-black/20 p-4">
       <span className="min-w-0">
-        <span className="block text-sm font-bold">
-          {title}
-        </span>
-
+        <span className="block text-sm font-bold">{title}</span>
         <span className="mt-1 block text-[10px] leading-5 text-white/40">
           {description}
         </span>
@@ -2030,9 +1782,7 @@ function ToggleField({
       <input
         type="checkbox"
         checked={checked}
-        onChange={(event) =>
-          onChange(event.target.checked)
-        }
+        onChange={(event) => onChange(event.target.checked)}
         className="h-5 w-5 shrink-0 accent-[#bd9568]"
       />
     </label>
@@ -2054,10 +1804,7 @@ function SmallCollectionCard({
     <div className="rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-5">
       <div className="mb-4 flex items-center gap-2 text-[#e4bd8c]">
         {icon}
-
-        <h3 className="text-sm font-bold">
-          {title}
-        </h3>
+        <h3 className="text-sm font-bold">{title}</h3>
       </div>
 
       {items.length ? (
@@ -2072,10 +1819,8 @@ function SmallCollectionCard({
           ))}
         </div>
       ) : (
-        <p className="text-xs text-white/35">
-          {empty}
-        </p>
+        <p className="text-xs text-white/35">{empty}</p>
       )}
     </div>
   );
-}
+    }
