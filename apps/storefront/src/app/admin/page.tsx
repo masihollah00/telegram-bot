@@ -27,6 +27,7 @@ import {
 
 import AdminProductsPage from "./products/page";
 import AdminOrdersPage from "./orders/page";
+import AdminInventoryPage from "./inventory/page";
 
 const API = (
   process.env.NEXT_PUBLIC_API_BASE_URL ||
@@ -149,6 +150,7 @@ async function readJson(response: Response) {
   }
 
   const text = await response.text().catch(() => "");
+
   throw new Error(
     text.slice(0, 300) || `خطای HTTP ${response.status}`
   );
@@ -211,6 +213,7 @@ export default function AdminDashboardPage() {
       setAdmin(data.user);
     } catch (e) {
       setAdmin(null);
+
       setError(
         e instanceof Error
           ? e.message
@@ -246,6 +249,7 @@ export default function AdminDashboardPage() {
 
       if (!response.ok) {
         const data = await readJson(response);
+
         throw new Error(
           data?.detail ||
           `خروج ناموفق بود: HTTP ${response.status}`
@@ -268,11 +272,14 @@ export default function AdminDashboardPage() {
     setActive(id);
     setMobileMenu(false);
 
-    if (
-      id !== "overview" &&
-      id !== "products" &&
-      id !== "orders"
-    ) {
+    const embeddedModules = [
+      "overview",
+      "products",
+      "orders",
+      "inventory",
+    ];
+
+    if (!embeddedModules.includes(id)) {
       const item = MODULES.find(module => module.id === id);
 
       if (item) {
@@ -521,6 +528,10 @@ export default function AdminDashboardPage() {
           ) : active === "orders" ? (
             <div className="min-w-0">
               <AdminOrdersPage />
+            </div>
+          ) : active === "inventory" ? (
+            <div className="min-w-0">
+              <AdminInventoryPage />
             </div>
           ) : (
             <div className="p-5 sm:p-8">
