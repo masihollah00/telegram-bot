@@ -1,4 +1,5 @@
 
+
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
@@ -26,7 +27,7 @@ import {
 } from "lucide-react";
 
 import AdminProductsPage from "./products/page";
-import AdminOrdersPage from "./orders/page";
+import AdminOrdersPage from "./orders/page.tsx/page";
 import AdminCategoriesPage from "./categories/page";
 import AdminBrandsPage from "./brands/page";
 import AdminGalleryPage from "./gallery/page";
