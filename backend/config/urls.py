@@ -12,19 +12,28 @@ def health_check(request):
 
 
 urlpatterns = [
+    # Health
     path("", health_check, name="root-health-check"),
-
-    path("admin/", admin.site.urls),
-
     path("api/health/", health_check, name="health-check"),
 
+    # Django administration
+    path("admin/", admin.site.urls),
+
+    # Public store APIs
     path("api/store/", include("apps.core.urls")),
     path("api/store/", include("apps.products.urls")),
     path("api/store/", include("apps.orders.urls")),
     path("api/store/", include("apps.customers.urls")),
 
+    # Product management APIs
     path(
         "api/admin/store/products/",
         include("apps.products.admin_urls"),
+    ),
+
+    # Order management APIs
+    path(
+        "api/admin/store/",
+        include("apps.orders.admin_urls"),
     ),
 ]
