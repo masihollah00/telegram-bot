@@ -1,60 +1,55 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { FormEvent, ReactNode, ChangeEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import {
-  ArrowRight, Package, Plus, Search, RefreshCw, Pencil,
-  Trash2, X, Save, ImagePlus, AlertTriangle, CheckCircle2,
-  LoaderCircle, Filter, Boxes, Eye, EyeOff, Star, Tag,
-  Barcode, ChevronRight, ChevronLeft
+  Plus, Search, RefreshCw, Pencil, Trash2, X, Save,
+  Package, ImagePlus, Tag, Boxes, Star, Eye, EyeOff,
+  LoaderCircle, AlertTriangle, CheckCircle2, Layers,
+  Image as ImageIcon, Settings2, ChevronRight, ChevronLeft
 } from "lucide-react";
 
-// ============================================================
-// CONFIGURATION
-// ============================================================
-
-const API_BASE = (
+const API = (
   process.env.NEXT_PUBLIC_API_BASE_URL ||
   "https://jalali-backend.onrender.com"
 ).replace(/\/+$/, "");
 
-const AUTH_CSRF_URL = "/api/store/admin/auth/csrf/";
-const AUTH_ME_URL = "/api/store/admin/auth/me/";
-const PRODUCTS_URL = "/api/admin/store/products/products/";
-const CATEGORIES_URL = "/api/admin/store/products/categories/";
-const BRANDS_URL = "/api/admin/store/products/brands/";
+const URLS = {
+  products: "/api/admin/store/products/products/",
+  categories: "/api/admin/store/products/categories/",
+  brands: "/api/admin/store/products/brands/",
+  images: "/api/admin/store/products/product-images/",
+  tiers: "/api/admin/store/products/price-tiers/",
+  csrf: "/api/store/admin/auth/csrf/",
+  me: "/api/store/admin/auth/me/",
+};
 
-const PAGE_SIZE = 20;
-const MAX_IMAGE_SIZE = 8 * 1024 * 1024;
-
-// ============================================================
-// TYPES
-// ============================================================
-
-type ProductCategory = {
+type Category = {
   id: number;
   name: string;
   slug: string;
   description?: string;
   is_active: boolean;
+  sort_order?: number;
 };
 
-type ProductBrand = {
+type Brand = {
   id: number;
   name: string;
   slug: string;
   description?: string;
+  website?: string;
   is_active: boolean;
 };
 
 type Product = {
-  id: string | number;
+  id: string;
   name: string;
   slug: string;
   sku: string;
   barcode?: string;
-  category: number | ProductCategory;
-  brand?: number | ProductBrand | null;
+  category: number | Category;
+  brand?: number | Brand | null;
   short_description?: string;
   description?: string;
   image?: string | null;
@@ -63,17 +58,34 @@ type Product = {
   stock_quantity: number;
   minimum_order_quantity: number;
   units_per_carton: number;
-  availability: string;
+  weight_grams: number;
   is_active: boolean;
   is_featured: boolean;
-  weight_grams: number;
+  availability: string;
   seo_title?: string;
   seo_description?: string;
-  created_at?: string;
-  updated_at?: string;
+  gallery?: ProductImage[];
+  price_tiers?: PriceTier[];
 };
 
-type ProductForm = {
+type ProductImage = {
+  id: number;
+  product: string;
+  image: string;
+  alt_text?: string;
+  sort_order: number;
+  is_primary: boolean;
+};
+
+type PriceTier = {
+  id: number;
+  product: string;
+  minimum_quantity: number;
+  unit_price: number | string;
+  is_active: boolean;
+};
+
+type FormState = {
   name: string;
   slug: string;
   sku: string;
@@ -94,14 +106,7 @@ type ProductForm = {
   seo_description: string;
 };
 
-type ListResult<T> = {
-  results?: T[];
-  count?: number;
-  next?: string | null;
-  previous?: string | null;
-};
-
-const EMPTY_FORM: ProductForm = {
+const EMPTY: FormState = {
   name: "",
   slug: "",
   sku: "",
@@ -122,126 +127,107 @@ const EMPTY_FORM: ProductForm = {
   seo_description: "",
 };
 
-// ============================================================
-// HELPERS
-// ============================================================
-
-function formatNumber(value: number | string | undefined) {
-  const number = Number(value || 0);
-
-  return new Intl.NumberFormat("fa-IR").format(
-    Number.isFinite(number) ? number : 0
-  );
+function listOf<T>(data: any): T[] {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.results)) return data.results;
+  if (Array.isArray(data?.data)) return data.data;
+  return [];
 }
 
-function formatMoney(value: number | string | undefined) {
-  return `${formatNumber(value)} تومان`;
+function idOf(value: any): string {
+  if (value && typeof value === "object") return String(value.id ?? "");
+  return String(value ?? "");
 }
 
-function getCategoryId(category: Product["category"]): string {
-  if (typeof category === "object" && category !== null) {
-    return String(category.id);
-  }
-  return String(category || "");
+function money(value: number | string | undefined) {
+  return `${new Intl.NumberFormat("fa-IR").format(Number(value || 0))} تومان`;
 }
 
-function getBrandId(brand: Product["brand"]): string {
-  if (typeof brand === "object" && brand !== null) {
-    return String(brand.id);
-  }
-  return String(brand || "");
+function number(value: number | string | undefined) {
+  return new Intl.NumberFormat("fa-IR").format(Number(value || 0));
 }
 
-function getImageUrl(value?: string | null): string {
+function imageUrl(value?: string | null) {
   if (!value) return "";
-
-  if (/^https?:\/\//i.test(value)) {
-    return value;
-  }
-
-  if (!API_BASE) return value;
-
-  return `${API_BASE}${value.startsWith("/") ? "" : "/"}${value}`;
+  if (/^https?:\/\//i.test(value)) return value;
+  return `${API}${value.startsWith("/") ? "" : "/"}${value}`;
 }
 
-async function parseResponse<T>(response: Response): Promise<T> {
-  const contentType = response.headers.get("content-type") || "";
-  let data: any = null;
-
-  if (contentType.includes("application/json")) {
-    data = await response.json().catch(() => null);
-  } else {
-    const text = await response.text().catch(() => "");
-    data = text ? { detail: text.slice(0, 700) } : null;
-  }
+async function readResponse<T = any>(response: Response): Promise<T> {
+  const type = response.headers.get("content-type") || "";
+  const data = type.includes("json")
+    ? await response.json().catch(() => null)
+    : { detail: (await response.text().catch(() => "")).slice(0, 500) };
 
   if (!response.ok) {
-    const message =
-      data?.detail ||
-      data?.message ||
-      data?.error ||
-      `خطای سرور: HTTP ${response.status}`;
-
-    if (typeof message === "string") {
-      throw new Error(
-        message.length > 700
-          ? message.slice(0, 700)
-          : message
-      );
-    }
-
-    throw new Error(JSON.stringify(message));
+    const detail = data?.detail || data?.message || data?.error;
+    const message = typeof detail === "string"
+      ? detail
+      : detail
+        ? JSON.stringify(detail)
+        : `خطای سرور HTTP ${response.status}`;
+    throw new Error(message.slice(0, 700));
   }
 
   return data as T;
 }
 
-function unwrapList<T>(
-  data: T[] | ListResult<T> | { data?: T[] }
-) {
-  if (Array.isArray(data)) {
-    return {
-      items: data,
-      count: data.length,
-      hasNext: false,
-      hasPrevious: false,
-    };
-  }
-
-  const result = data as ListResult<T> & { data?: T[] };
-
-  const items = Array.isArray(result.results)
-    ? result.results
-    : Array.isArray(result.data)
-      ? result.data
-      : [];
-
-  return {
-    items,
-    count: Number(result.count ?? items.length),
-    hasNext: Boolean(result.next),
-    hasPrevious: Boolean(result.previous),
-  };
+async function getCsrf() {
+  const response = await fetch(`${API}${URLS.csrf}`, {
+    credentials: "include",
+    cache: "no-store",
+  });
+  const data = await readResponse<{ csrfToken?: string }>(response);
+  if (!data.csrfToken) throw new Error("توکن امنیتی دریافت نشد.");
+  return data.csrfToken;
 }
 
-function makeForm(product?: Product): ProductForm {
-  if (!product) return { ...EMPTY_FORM };
+async function request<T = any>(
+  path: string,
+  method = "GET",
+  body?: any
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  let payload: BodyInit | undefined;
 
+  if (body instanceof FormData) {
+    payload = body;
+  } else if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
+
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+    headers["X-CSRFToken"] = await getCsrf();
+  }
+
+  const response = await fetch(`${API}${path}`, {
+    method,
+    credentials: "include",
+    cache: "no-store",
+    headers,
+    body: payload,
+  });
+
+  if (response.status === 204) return undefined as T;
+  return readResponse<T>(response);
+}
+
+function makeForm(product?: Product): FormState {
+  if (!product) return { ...EMPTY };
   return {
     name: product.name || "",
     slug: product.slug || "",
     sku: product.sku || "",
     barcode: product.barcode || "",
-    category: getCategoryId(product.category),
-    brand: getBrandId(product.brand),
+    category: idOf(product.category),
+    brand: idOf(product.brand),
     short_description: product.short_description || "",
     description: product.description || "",
     public_price: String(product.public_price ?? 0),
     cost_price: String(product.cost_price ?? 0),
     stock_quantity: String(product.stock_quantity ?? 0),
-    minimum_order_quantity: String(
-      product.minimum_order_quantity ?? 1
-    ),
+    minimum_order_quantity: String(product.minimum_order_quantity ?? 1),
     units_per_carton: String(product.units_per_carton ?? 1),
     weight_grams: String(product.weight_grams ?? 0),
     is_active: Boolean(product.is_active),
@@ -251,1576 +237,746 @@ function makeForm(product?: Product): ProductForm {
   };
 }
 
-// ============================================================
-// MAIN PAGE
-// ============================================================
-
 export default function AdminProductsPage() {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<ProductCategory[]>([]);
-  const [brands, setBrands] = useState<ProductBrand[]>([]);
-
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
 
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [brands, setBrands] = useState<Brand[]>([]);
 
   const [search, setSearch] = useState("");
   const [activeFilter, setActiveFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
-
+  const [brandFilter, setBrandFilter] = useState("");
+  const [stockFilter, setStockFilter] = useState("");
+  const [featuredFilter, setFeaturedFilter] = useState("");
   const [page, setPage] = useState(1);
-  const [totalCount, setTotalCount] = useState(0);
-  const [hasNext, setHasNext] = useState(false);
-  const [hasPrevious, setHasPrevious] = useState(false);
+  const [count, setCount] = useState(0);
+  const [next, setNext] = useState(false);
+  const [previous, setPrevious] = useState(false);
 
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
-  const [form, setForm] = useState<ProductForm>({ ...EMPTY_FORM });
+  const [modal, setModal] = useState(false);
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [form, setForm] = useState<FormState>({ ...EMPTY });
   const [selectedImage, setSelectedImage] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState("");
+  const [preview, setPreview] = useState("");
 
-  // ==========================================================
-  // CSRF
-  // ==========================================================
+  const [collectionModal, setCollectionModal] = useState<"category" | "brand" | null>(null);
+  const [collectionEditing, setCollectionEditing] = useState<Category | Brand | null>(null);
+  const [collectionName, setCollectionName] = useState("");
+  const [collectionSlug, setCollectionSlug] = useState("");
+  const [collectionDescription, setCollectionDescription] = useState("");
+  const [collectionActive, setCollectionActive] = useState(true);
 
-  const getCsrfToken = useCallback(async () => {
-    if (!API_BASE) {
-      throw new Error("آدرس API تنظیم نشده است.");
-    }
+  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [gallery, setGallery] = useState<ProductImage[]>([]);
+  const [tiers, setTiers] = useState<PriceTier[]>([]);
+  const [galleryFile, setGalleryFile] = useState<File | null>(null);
+  const [galleryAlt, setGalleryAlt] = useState("");
+  const [tierQuantity, setTierQuantity] = useState("10");
+  const [tierPrice, setTierPrice] = useState("0");
 
-    const response = await fetch(
-      `${API_BASE}${AUTH_CSRF_URL}`,
-      {
-        method: "GET",
-        credentials: "include",
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-      }
-    );
+  const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    setForm(old => ({ ...old, [key]: value }));
+  };
 
-    const data = await parseResponse<{
-      success?: boolean;
-      csrfToken?: string;
-    }>(response);
-
-    if (!data?.csrfToken) {
-      throw new Error("توکن امنیتی سرور دریافت نشد.");
-    }
-
-    return data.csrfToken;
+  const loadCollections = useCallback(async () => {
+    const [cats, bs] = await Promise.all([
+      request<any>(URLS.categories),
+      request<any>(URLS.brands),
+    ]);
+    setCategories(listOf<Category>(cats));
+    setBrands(listOf<Brand>(bs));
   }, []);
-
-  // ==========================================================
-  // SESSION CHECK
-  // ==========================================================
-
-  const checkSession = useCallback(async () => {
-    if (!API_BASE) {
-      setAuthenticated(false);
-      setLoading(false);
-      setError("آدرس API بک‌اند تنظیم نشده است.");
-      return false;
-    }
-
-    try {
-      const response = await fetch(
-        `${API_BASE}${AUTH_ME_URL}`,
-        {
-          method: "GET",
-          credentials: "include",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        }
-      );
-
-      const data = await response.json().catch(() => null);
-
-      const valid = Boolean(
-        response.ok && data?.success && data?.user
-      );
-
-      setAuthenticated(valid);
-      return valid;
-    } catch {
-      setAuthenticated(false);
-      return false;
-    }
-  }, []);
-
-  // ==========================================================
-  // LOAD PRODUCTS
-  // ==========================================================
 
   const loadProducts = useCallback(async () => {
-    if (!API_BASE) return;
-
     setLoading(true);
     setError("");
 
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: "20",
+        ordering: "-created_at",
+      });
 
-      params.set("page", String(page));
-      params.set("page_size", String(PAGE_SIZE));
+      if (search.trim()) params.set("search", search.trim());
+      if (activeFilter) params.set("active", activeFilter);
+      if (categoryFilter) params.set("category", categoryFilter);
+      if (brandFilter) params.set("brand", brandFilter);
+      if (stockFilter) params.set("stock", stockFilter);
+      if (featuredFilter) params.set("featured", featuredFilter);
 
-      if (search.trim()) {
-        params.set("search", search.trim());
-      }
+      const data = await request<any>(`${URLS.products}?${params}`);
+      const rows = listOf<Product>(data);
 
-      if (activeFilter) {
-        params.set("active", activeFilter);
-      }
-
-      if (categoryFilter) {
-        params.set("category", categoryFilter);
-      }
-
-      params.set("ordering", "-created_at");
-
-      const response = await fetch(
-        `${API_BASE}${PRODUCTS_URL}?${params.toString()}`,
-        {
-          method: "GET",
-          credentials: "include",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        }
-      );
-
-      const data = await parseResponse<
-        Product[] | ListResult<Product>
-      >(response);
-
-      const result = unwrapList(data);
-
-      setProducts(result.items);
-      setTotalCount(result.count);
-      setHasNext(result.hasNext);
-      setHasPrevious(result.hasPrevious);
-    } catch (err) {
+      setProducts(rows);
+      setCount(Number(data?.count ?? rows.length));
+      setNext(Boolean(data?.next));
+      setPrevious(Boolean(data?.previous));
+    } catch (e) {
       setProducts([]);
-      setTotalCount(0);
-      setHasNext(false);
-      setHasPrevious(false);
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : "دریافت محصولات ناموفق بود."
-      );
+      setError(e instanceof Error ? e.message : "دریافت محصولات ناموفق بود.");
     } finally {
       setLoading(false);
     }
-  }, [page, search, activeFilter, categoryFilter]);
-
-  // ==========================================================
-  // LOAD CATEGORIES AND BRANDS
-  // ==========================================================
-
-  const loadCategoriesAndBrands = useCallback(async () => {
-    if (!API_BASE) return;
-
-    try {
-      const [categoryResponse, brandResponse] = await Promise.all([
-        fetch(`${API_BASE}${CATEGORIES_URL}`, {
-          credentials: "include",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        }),
-        fetch(`${API_BASE}${BRANDS_URL}`, {
-          credentials: "include",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        }),
-      ]);
-
-      const categoryData = await parseResponse<
-        ProductCategory[] | ListResult<ProductCategory>
-      >(categoryResponse);
-
-      const brandData = await parseResponse<
-        ProductBrand[] | ListResult<ProductBrand>
-      >(brandResponse);
-
-      setCategories(unwrapList(categoryData).items);
-      setBrands(unwrapList(brandData).items);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "دریافت دسته‌بندی‌ها و برندها ناموفق بود."
-      );
-    }
-  }, []);
-
-  // ==========================================================
-  // INITIALIZATION
-  // ==========================================================
+  }, [page, search, activeFilter, categoryFilter, brandFilter, stockFilter, featuredFilter]);
 
   useEffect(() => {
-    let mounted = true;
-
-    async function initialize() {
-      const valid = await checkSession();
-
-      if (!mounted) return;
-
-      if (valid) {
-        await loadCategoriesAndBrands();
-      } else {
-        setLoading(false);
+    let alive = true;
+    async function init() {
+      try {
+        await request(URLS.me);
+        if (!alive) return;
+        setAuthenticated(true);
+        await loadCollections();
+      } catch {
+        if (alive) {
+          setAuthenticated(false);
+          setLoading(false);
+        }
       }
     }
-
-    initialize();
-
-    return () => {
-      mounted = false;
-    };
-  }, [checkSession, loadCategoriesAndBrands]);
-
-  // دریافت محصولات فقط از این افکت انجام می‌شود.
-  // بنابراین هنگام ورود، درخواست تکراری ایجاد نمی‌شود.
+    init();
+    return () => { alive = false; };
+  }, [loadCollections]);
 
   useEffect(() => {
-    if (authenticated !== true) return;
+    if (authenticated) loadProducts();
+  }, [authenticated, loadProducts]);
 
-    loadProducts();
-  }, [
-    authenticated,
-    page,
-    search,
-    activeFilter,
-    categoryFilter,
-    loadProducts,
-  ]);
-
-  // آزادسازی آدرس تصاویر موقت
   useEffect(() => {
-    if (!imagePreview.startsWith("blob:")) return;
+    if (!preview.startsWith("blob:")) return;
+    const old = preview;
+    return () => URL.revokeObjectURL(old);
+  }, [preview]);
 
-    const currentPreview = imagePreview;
-
-    return () => {
-      URL.revokeObjectURL(currentPreview);
-    };
-  }, [imagePreview]);
-
-  // ==========================================================
-  // MODALS
-  // ==========================================================
-
-  function openCreateModal() {
-    setEditingProduct(null);
-    setForm({ ...EMPTY_FORM });
+  function openNew() {
+    setEditing(null);
+    setForm({ ...EMPTY });
     setSelectedImage(null);
-    setImagePreview("");
+    setPreview("");
     setError("");
-    setSuccess("");
-    setModalOpen(true);
+    setModal(true);
   }
 
-  function openEditModal(product: Product) {
-    setEditingProduct(product);
+  function openEdit(product: Product) {
+    setEditing(product);
     setForm(makeForm(product));
     setSelectedImage(null);
-    setImagePreview(getImageUrl(product.image));
+    setPreview(imageUrl(product.image));
     setError("");
-    setSuccess("");
-    setModalOpen(true);
+    setModal(true);
   }
 
-  function closeModal() {
-    if (saving) return;
+  function validate() {
+    if (!form.name.trim()) return "نام محصول الزامی است.";
+    if (!form.slug.trim()) return "شناسه آدرس محصول الزامی است.";
+    if (!form.sku.trim()) return "کد محصول الزامی است.";
+    if (!form.category) return "دسته‌بندی را انتخاب کن.";
 
-    setModalOpen(false);
-    setEditingProduct(null);
-    setSelectedImage(null);
-    setImagePreview("");
-  }
+    const checks: [string, number, number, boolean][] = [
+      ["قیمت فروش", Number(form.public_price), 0, false],
+      ["قیمت خرید", Number(form.cost_price), 0, false],
+      ["موجودی", Number(form.stock_quantity), 0, true],
+      ["حداقل سفارش", Number(form.minimum_order_quantity), 1, true],
+      ["تعداد کارتن", Number(form.units_per_carton), 1, true],
+      ["وزن", Number(form.weight_grams), 0, true],
+    ];
 
-  // ==========================================================
-  // FORM UPDATE
-  // ==========================================================
-
-  function updateField<K extends keyof ProductForm>(
-    key: K,
-    value: ProductForm[K]
-  ) {
-    setForm((previous) => ({
-      ...previous,
-      [key]: value,
-    }));
-  }
-
-  // ==========================================================
-  // IMAGE SELECTION
-  // ==========================================================
-
-  function handleImageSelection(
-    event: ChangeEvent<HTMLInputElement>
-  ) {
-    const file = event.target.files?.[0];
-
-    if (!file) return;
-
-    if (!file.type.startsWith("image/")) {
-      setError("فایل انتخاب‌شده تصویر معتبر نیست.");
-      event.target.value = "";
-      return;
+    for (const [label, value, min, integer] of checks) {
+      if (!Number.isFinite(value) || value < min || (integer && !Number.isInteger(value))) {
+        return `${label} معتبر نیست.`;
+      }
     }
-
-    if (file.size > MAX_IMAGE_SIZE) {
-      setError("حجم تصویر نباید بیشتر از ۸ مگابایت باشد.");
-      event.target.value = "";
-      return;
-    }
-
-    setSelectedImage(file);
-    setImagePreview(URL.createObjectURL(file));
-    setError("");
-  }
-
-  // ==========================================================
-  // VALIDATION
-  // ==========================================================
-
-  function validateForm() {
-    if (!form.name.trim()) {
-      return "نام محصول الزامی است.";
-    }
-
-    if (!form.slug.trim()) {
-      return "شناسه آدرس محصول الزامی است.";
-    }
-
-    if (!form.sku.trim()) {
-      return "کد محصول الزامی است.";
-    }
-
-    if (!form.category) {
-      return "دسته‌بندی محصول را انتخاب کن.";
-    }
-
-    const publicPrice = Number(form.public_price);
-    const costPrice = Number(form.cost_price);
-    const stock = Number(form.stock_quantity);
-    const minimum = Number(form.minimum_order_quantity);
-    const carton = Number(form.units_per_carton);
-    const weight = Number(form.weight_grams);
-
-    if (!Number.isFinite(publicPrice) || publicPrice < 0) {
-      return "قیمت فروش معتبر نیست.";
-    }
-
-    if (!Number.isFinite(costPrice) || costPrice < 0) {
-      return "قیمت خرید معتبر نیست.";
-    }
-
-    if (!Number.isInteger(stock) || stock < 0) {
-      return "موجودی باید عدد صحیح و غیرمنفی باشد.";
-    }
-
-    if (!Number.isInteger(minimum) || minimum < 1) {
-      return "حداقل تعداد سفارش باید حداقل یک باشد.";
-    }
-
-    if (!Number.isInteger(carton) || carton < 1) {
-      return "تعداد در کارتن باید حداقل یک باشد.";
-    }
-
-    if (!Number.isInteger(weight) || weight < 0) {
-      return "وزن محصول معتبر نیست.";
-    }
-
     return "";
   }
 
-  // ==========================================================
-  // CREATE / UPDATE
-  // ==========================================================
-
-  async function saveProduct(event: FormEvent<HTMLFormElement>) {
+  async function saveProduct(event: FormEvent) {
     event.preventDefault();
-
-    setError("");
-    setSuccess("");
-
-    const validationError = validateForm();
-
-    if (validationError) {
-      setError(validationError);
+    const problem = validate();
+    if (problem) {
+      setError(problem);
       return;
     }
 
     setSaving(true);
+    setError("");
+    setSuccess("");
 
     try {
-      const csrfToken = await getCsrfToken();
       const body = new FormData();
+      const values: Record<string, string> = {
+        name: form.name.trim(),
+        slug: form.slug.trim(),
+        sku: form.sku.trim().toUpperCase(),
+        barcode: form.barcode.trim(),
+        category: form.category,
+        brand: form.brand,
+        short_description: form.short_description.trim(),
+        description: form.description.trim(),
+        public_price: form.public_price,
+        cost_price: form.cost_price,
+        stock_quantity: form.stock_quantity,
+        minimum_order_quantity: form.minimum_order_quantity,
+        units_per_carton: form.units_per_carton,
+        weight_grams: form.weight_grams,
+        is_active: String(form.is_active),
+        is_featured: String(form.is_featured),
+        seo_title: form.seo_title.trim(),
+        seo_description: form.seo_description.trim(),
+      };
 
-      body.append("name", form.name.trim());
-      body.append("slug", form.slug.trim());
-      body.append("sku", form.sku.trim().toUpperCase());
-      body.append("barcode", form.barcode.trim());
-      body.append("category", form.category);
-      body.append("brand", form.brand || "");
+      Object.entries(values).forEach(([key, value]) => body.append(key, value));
+      if (selectedImage) body.append("image", selectedImage);
 
-      body.append(
-        "short_description",
-        form.short_description.trim()
+      await request(
+        editing ? `${URLS.products}${editing.id}/` : URLS.products,
+        editing ? "PATCH" : "POST",
+        body
       );
 
-      body.append("description", form.description.trim());
-      body.append("public_price", form.public_price);
-      body.append("cost_price", form.cost_price);
-      body.append("stock_quantity", form.stock_quantity);
-
-      body.append(
-        "minimum_order_quantity",
-        form.minimum_order_quantity
-      );
-
-      body.append("units_per_carton", form.units_per_carton);
-      body.append("weight_grams", form.weight_grams);
-      body.append("is_active", String(form.is_active));
-      body.append("is_featured", String(form.is_featured));
-      body.append("seo_title", form.seo_title.trim());
-      body.append("seo_description", form.seo_description.trim());
-
-      if (selectedImage) {
-        body.append("image", selectedImage);
-      }
-
-      const isEditing = Boolean(editingProduct);
-
-      const url = isEditing
-        ? `${API_BASE}${PRODUCTS_URL}${editingProduct!.id}/`
-        : `${API_BASE}${PRODUCTS_URL}`;
-
-      const response = await fetch(url, {
-        method: isEditing ? "PATCH" : "POST",
-        credentials: "include",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "X-CSRFToken": csrfToken,
-        },
-        body,
-      });
-
-      await parseResponse<Product>(response);
-
-      setSuccess(
-        isEditing
-          ? "اطلاعات محصول با موفقیت بروزرسانی شد."
-          : "محصول جدید با موفقیت ثبت شد."
-      );
-
-      setModalOpen(false);
-      setEditingProduct(null);
-      setSelectedImage(null);
-      setImagePreview("");
-
+      setModal(false);
+      setSuccess(editing ? "محصول بروزرسانی شد." : "محصول ثبت شد.");
       await loadProducts();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "ذخیره محصول ناموفق بود."
-      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "ذخیره محصول ناموفق بود.");
     } finally {
       setSaving(false);
     }
   }
 
-  // ==========================================================
-  // DELETE
-  // ==========================================================
-
-  async function deleteProduct(product: Product) {
-    const confirmed = window.confirm(
-      `محصول «${product.name}» حذف شود؟ این عملیات قابل بازگشت نیست.`
-    );
-
-    if (!confirmed) return;
-
-    setError("");
-    setSuccess("");
-
+  async function removeProduct(product: Product) {
+    if (!window.confirm(`محصول «${product.name}» حذف شود؟`)) return;
     try {
-      const csrfToken = await getCsrfToken();
-
-      const response = await fetch(
-        `${API_BASE}${PRODUCTS_URL}${product.id}/`,
-        {
-          method: "DELETE",
-          credentials: "include",
-          cache: "no-store",
-          headers: {
-            Accept: "application/json",
-            "X-CSRFToken": csrfToken,
-          },
-        }
-      );
-
-      if (!response.ok) {
-        await parseResponse(response);
-      }
-
-      setSuccess(`محصول «${product.name}» حذف شد.`);
-
+      await request(`${URLS.products}${product.id}/`, "DELETE");
+      setSuccess("محصول حذف شد.");
       await loadProducts();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "حذف محصول انجام نشد."
-      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "حذف محصول ناموفق بود.");
     }
   }
 
-  // ==========================================================
-  // AUTHENTICATION SCREEN
-  // ==========================================================
+  function openCollection(kind: "category" | "brand", item?: Category | Brand) {
+    setCollectionModal(kind);
+    setCollectionEditing(item || null);
+    setCollectionName(item?.name || "");
+    setCollectionSlug(item?.slug || "");
+    setCollectionDescription(item?.description || "");
+    setCollectionActive(item?.is_active ?? true);
+  }
 
-  if (authenticated === null && loading) {
+  async function saveCollection(event: FormEvent) {
+    event.preventDefault();
+    if (!collectionName.trim() || !collectionSlug.trim()) {
+      setError("نام و شناسه آدرس الزامی است.");
+      return;
+    }
+
+    const kind = collectionModal!;
+    const path = kind === "category" ? URLS.categories : URLS.brands;
+    const body: any = {
+      name: collectionName.trim(),
+      slug: collectionSlug.trim(),
+      description: collectionDescription.trim(),
+      is_active: collectionActive,
+    };
+
+    if (kind === "category") body.sort_order = 0;
+
+    try {
+      await request(
+        collectionEditing ? `${path}${collectionEditing.id}/` : path,
+        collectionEditing ? "PATCH" : "POST",
+        body
+      );
+      setCollectionModal(null);
+      setSuccess(kind === "category" ? "دسته‌بندی ذخیره شد." : "برند ذخیره شد.");
+      await loadCollections();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "ذخیره اطلاعات ناموفق بود.");
+    }
+  }
+
+  async function removeCollection(kind: "category" | "brand", item: Category | Brand) {
+    const label = kind === "category" ? "دسته‌بندی" : "برند";
+    if (!window.confirm(`${label} «${item.name}» حذف شود؟`)) return;
+    const path = kind === "category" ? URLS.categories : URLS.brands;
+    try {
+      await request(`${path}${item.id}/`, "DELETE");
+      await loadCollections();
+      setSuccess(`${label} حذف شد.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : `حذف ${label} ناموفق بود.`);
+    }
+  }
+
+  async function openDetails(product: Product) {
+    setDetailProduct(product);
+    try {
+      const [imageData, tierData] = await Promise.all([
+        request<any>(`${URLS.images}?product=${product.id}`),
+        request<any>(`${URLS.tiers}?product=${product.id}`),
+      ]);
+      setGallery(listOf<ProductImage>(imageData));
+      setTiers(listOf<PriceTier>(tierData));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "دریافت جزئیات ناموفق بود.");
+      setGallery([]);
+      setTiers([]);
+    }
+  }
+
+  async function addGalleryImage(event: FormEvent) {
+    event.preventDefault();
+    if (!detailProduct || !galleryFile) {
+      setError("تصویر گالری را انتخاب کن.");
+      return;
+    }
+    const body = new FormData();
+    body.append("product", detailProduct.id);
+    body.append("image", galleryFile);
+    body.append("alt_text", galleryAlt);
+    body.append("sort_order", String(gallery.length));
+    body.append("is_primary", "false");
+
+    try {
+      await request(URLS.images, "POST", body);
+      setGalleryFile(null);
+      setGalleryAlt("");
+      await openDetails(detailProduct);
+      setSuccess("تصویر به گالری اضافه شد.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "افزودن تصویر ناموفق بود.");
+    }
+  }
+
+  async function deleteGalleryImage(item: ProductImage) {
+    if (!window.confirm("این تصویر از گالری حذف شود؟")) return;
+    try {
+      await request(`${URLS.images}${item.id}/`, "DELETE");
+      if (detailProduct) await openDetails(detailProduct);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "حذف تصویر ناموفق بود.");
+    }
+  }
+
+  async function addTier(event: FormEvent) {
+    event.preventDefault();
+    if (!detailProduct) return;
+    const quantity = Number(tierQuantity);
+    const price = Number(tierPrice);
+    if (!Number.isInteger(quantity) || quantity < 1 || !Number.isFinite(price) || price < 0) {
+      setError("تعداد یا قیمت پلکانی معتبر نیست.");
+      return;
+    }
+    try {
+      await request(URLS.tiers, "POST", {
+        product: detailProduct.id,
+        minimum_quantity: quantity,
+        unit_price: price,
+        is_active: true,
+      });
+      await openDetails(detailProduct);
+      setSuccess("قیمت پلکانی ثبت شد.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "ثبت قیمت پلکانی ناموفق بود.");
+    }
+  }
+
+  async function deleteTier(tier: PriceTier) {
+    if (!window.confirm("این قیمت پلکانی حذف شود؟")) return;
+    try {
+      await request(`${URLS.tiers}${tier.id}/`, "DELETE");
+      if (detailProduct) await openDetails(detailProduct);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "حذف قیمت ناموفق بود.");
+    }
+  }
+
+  if (authenticated === null || (loading && authenticated === null)) {
     return (
-      <main
-        dir="rtl"
-        className="flex min-h-screen items-center justify-center bg-[#080808] text-white"
-      >
-        <div className="flex items-center gap-3 text-sm text-white/60">
-          <LoaderCircle className="animate-spin text-[#e4bd8c]" />
-          در حال بررسی دسترسی مدیر...
-        </div>
+      <main dir="rtl" className="flex min-h-screen items-center justify-center bg-[#080808] text-white">
+        <LoaderCircle className="animate-spin text-[#d9ad78]" />
+        <span className="mr-3">در حال بررسی نشست مدیر...</span>
       </main>
     );
   }
 
   if (authenticated === false) {
     return (
-      <main
-        dir="rtl"
-        className="flex min-h-screen items-center justify-center bg-[#080808] px-5 text-white"
-      >
-        <div className="w-full max-w-md rounded-[28px] border border-[#bd9568]/25 bg-[#141311] p-7 text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[#bd9568]/20 bg-[#bd9568]/10 text-[#e4bd8c]">
-            <EyeOff size={28} />
-          </div>
-
-          <h1 className="mt-5 text-xl font-black text-[#e4bd8c]">
-            دسترسی مدیر لازم است
-          </h1>
-
-          <p className="mt-3 text-sm leading-7 text-white/50">
-            برای مدیریت محصولات ابتدا وارد پنل مدیریت JALALI شو.
-          </p>
-
-          <a
-            href="/admin"
-            className="mt-6 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] py-4 font-bold text-black"
-          >
-            <ArrowRight size={18} />
-            ورود به پنل مدیریت
-          </a>
+      <main dir="rtl" className="flex min-h-screen items-center justify-center bg-[#080808] px-5 text-white">
+        <div className="w-full max-w-md rounded-3xl border border-[#bd9568]/30 bg-[#151310] p-8 text-center">
+          <EyeOff className="mx-auto text-[#d9ad78]" size={38} />
+          <h1 className="mt-5 text-xl font-black text-[#e4bd8c]">دسترسی مدیر لازم است</h1>
+          <p className="mt-3 text-sm leading-7 text-white/50">ابتدا از پنل مدیریت وارد حساب مدیر شو.</p>
+          <a href="/admin" className="mt-6 block rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] p-4 font-bold text-black">رفتن به ورود مدیریت</a>
         </div>
       </main>
     );
   }
 
-  // ==========================================================
-  // MAIN PAGE
-  // ==========================================================
+  const inStock = products.filter(p => Number(p.stock_quantity) > 0).length;
+  const outStock = products.filter(p => Number(p.stock_quantity) <= 0).length;
+  const featured = products.filter(p => p.is_featured).length;
 
   return (
-    <main
-      dir="rtl"
-      className="min-h-screen bg-[#080808] px-4 py-7 text-white sm:px-6"
-    >
+    <main dir="rtl" className="min-h-screen bg-[#080808] px-4 py-7 text-white sm:px-6">
       <div className="mx-auto max-w-7xl">
-
-        {/* HEADER */}
-
-        <header className="mb-8 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-4">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#bd9568]/25 bg-[#bd9568]/10 text-[#e4bd8c]">
-              <Package size={27} />
-            </div>
-
-            <div>
-              <h1 className="text-2xl font-black text-[#e4bd8c]">
-                مدیریت محصولات
-              </h1>
-              <p className="mt-2 text-xs text-white/40">
-                مرکز کنترل محصولات، قیمت‌ها و موجودی انبار JALALI
-              </p>
-            </div>
+        <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-xs tracking-[.25em] text-[#bd9568]">JALALI COSMETICS · CONTROL CENTER</p>
+            <h1 className="mt-3 text-2xl font-black text-[#e4bd8c] sm:text-3xl">مدیریت محصولات فروشگاه</h1>
+            <p className="mt-2 text-xs text-white/40">مدیریت محصولات، موجودی، دسته‌بندی، برند، گالری و قیمت عمده</p>
           </div>
-
-          <div className="flex flex-wrap gap-3">
-            <a
-              href="/admin"
-              className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-xs text-white/65 transition hover:border-[#bd9568]/40 hover:text-[#e4bd8c]"
-            >
-              <ArrowRight size={16} />
-              بازگشت به داشبورد
-            </a>
-
-            <button
-              type="button"
-              onClick={() => {
-                loadProducts();
-                loadCategoriesAndBrands();
-              }}
-              disabled={loading}
-              className="flex items-center gap-2 rounded-xl border border-[#bd9568]/30 px-4 py-3 text-xs text-[#e4bd8c] transition hover:bg-[#bd9568]/10 disabled:opacity-50"
-            >
-              <RefreshCw
-                size={15}
-                className={loading ? "animate-spin" : ""}
-              />
-              بروزرسانی
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => { loadProducts(); loadCollections(); }} className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-sm hover:bg-white/5">
+              <RefreshCw size={16}/> بروزرسانی
             </button>
-
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] px-5 py-3 text-xs font-bold text-black transition hover:brightness-110"
-            >
-              <Plus size={17} />
-              افزودن محصول
+            <button onClick={openNew} className="flex items-center gap-2 rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] px-5 py-3 text-sm font-bold text-black">
+              <Plus size={18}/> محصول جدید
             </button>
           </div>
         </header>
 
-        {/* MESSAGES */}
+        {error && <Notice type="error" text={error} onClose={() => setError("")}/>}
+        {success && <Notice type="success" text={success} onClose={() => setSuccess("")}/>}
 
-        {error && (
-          <Message
-            type="error"
-            message={error}
-            onClose={() => setError("")}
-          />
-        )}
-
-        {success && (
-          <Message
-            type="success"
-            message={success}
-            onClose={() => setSuccess("")}
-          />
-        )}
-
-        {/* SUMMARY */}
-
-        <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <SummaryCard
-            icon={<Boxes size={21} />}
-            title="محصولات این صفحه"
-            value={formatNumber(products.length)}
-          />
-
-          <SummaryCard
-            icon={<Package size={21} />}
-            title="تعداد کل نتایج"
-            value={formatNumber(totalCount)}
-          />
-
-          <SummaryCard
-            icon={<Tag size={21} />}
-            title="دسته‌بندی‌های بارگذاری‌شده"
-            value={formatNumber(categories.length)}
-          />
+        <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat icon={<Package/>} label="محصولات این صفحه" value={number(count)}/>
+          <Stat icon={<Boxes/>} label="موجود در این صفحه" value={number(inStock)}/>
+          <Stat icon={<AlertTriangle/>} label="ناموجود در این صفحه" value={number(outStock)}/>
+          <Stat icon={<Star/>} label="ویژه در این صفحه" value={number(featured)}/>
         </section>
 
-        {/* FILTERS */}
-
-        <section className="mb-6 rounded-[24px] border border-[#bd9568]/20 bg-[#141311] p-5">
+        <section className="mb-6 rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-4">
           <div className="mb-4 flex items-center gap-2 text-[#e4bd8c]">
-            <Filter size={18} />
-            <h2 className="text-sm font-bold">
-              جست‌وجو و فیلتر محصولات
-            </h2>
+            <Settings2 size={18}/><h2 className="text-sm font-bold">فیلتر و جست‌وجوی پیشرفته</h2>
           </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/30 px-4">
-              <Search size={18} className="shrink-0 text-[#bd9568]" />
-
-              <input
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setPage(1);
-                }}
-                placeholder="نام، کد محصول، بارکد یا برند..."
-                className="w-full bg-transparent py-4 text-sm outline-none placeholder:text-white/25"
-              />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="relative">
+              <Search className="absolute right-3 top-3.5 text-white/30" size={17}/>
+              <input value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder="نام، کد، بارکد یا توضیحات..." className="input pr-10"/>
             </div>
-
-            <select
-              value={activeFilter}
-              onChange={(event) => {
-                setActiveFilter(event.target.value);
-                setPage(1);
-              }}
-              className="rounded-xl border border-white/10 bg-[#0d0c0b] px-4 py-4 text-sm text-white/75 outline-none focus:border-[#bd9568]"
-            >
-              <option value="">تمام وضعیت‌ها</option>
-              <option value="true">فقط محصولات فعال</option>
-              <option value="false">فقط محصولات غیرفعال</option>
+            <select value={categoryFilter} onChange={e => { setPage(1); setCategoryFilter(e.target.value); }} className="input">
+              <option value="">همه دسته‌بندی‌ها</option>
+              {categories.map(c => <option key={c.id} value={c.slug}>{c.name}</option>)}
             </select>
-
-            <select
-              value={categoryFilter}
-              onChange={(event) => {
-                setCategoryFilter(event.target.value);
-                setPage(1);
-              }}
-              className="rounded-xl border border-white/10 bg-[#0d0c0b] px-4 py-4 text-sm text-white/75 outline-none focus:border-[#bd9568]"
-            >
-              <option value="">تمام دسته‌بندی‌ها</option>
-
-              {categories.map((category) => (
-                <option key={category.id} value={category.slug}>
-                  {category.name}
-                </option>
-              ))}
+            <select value={brandFilter} onChange={e => { setPage(1); setBrandFilter(e.target.value); }} className="input">
+              <option value="">همه برندها</option>
+              {brands.map(b => <option key={b.id} value={b.slug}>{b.name}</option>)}
+            </select>
+            <select value={activeFilter} onChange={e => { setPage(1); setActiveFilter(e.target.value); }} className="input">
+              <option value="">همه وضعیت‌های انتشار</option>
+              <option value="true">فعال</option><option value="false">غیرفعال</option>
+            </select>
+            <select value={stockFilter} onChange={e => { setPage(1); setStockFilter(e.target.value); }} className="input">
+              <option value="">همه وضعیت‌های موجودی</option>
+              <option value="available">دارای موجودی</option><option value="empty">ناموجود</option>
+            </select>
+            <select value={featuredFilter} onChange={e => { setPage(1); setFeaturedFilter(e.target.value); }} className="input">
+              <option value="">ویژه و عادی</option>
+              <option value="true">فقط ویژه</option><option value="false">فقط عادی</option>
             </select>
           </div>
         </section>
 
-        {/* PRODUCTS TABLE */}
+        <section className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <CollectionPanel title="دسته‌بندی‌ها" icon={<Layers size={18}/>} items={categories} onAdd={() => openCollection("category")} onEdit={item => openCollection("category", item)} onDelete={item => removeCollection("category", item)}/>
+          <CollectionPanel title="برندها" icon={<Tag size={18}/>} items={brands} onAdd={() => openCollection("brand")} onEdit={item => openCollection("brand", item)} onDelete={item => removeCollection("brand", item)}/>
+        </section>
 
-        <section className="overflow-hidden rounded-[24px] border border-[#bd9568]/20 bg-[#141311]">
-          <div className="flex flex-col justify-between gap-3 border-b border-white/10 p-5 sm:flex-row sm:items-center">
-            <div>
-              <h2 className="font-bold text-[#e4bd8c]">
-                فهرست محصولات
-              </h2>
-              <p className="mt-1 text-[11px] text-white/35">
-                اطلاعات از API مدیریتی بک‌اند دریافت می‌شود.
-              </p>
-            </div>
-
-            <span className="text-xs text-white/45">
-              صفحه {formatNumber(page)}
-            </span>
+        <section className="overflow-hidden rounded-2xl border border-[#bd9568]/20 bg-[#141311]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-5">
+            <h2 className="font-bold text-[#e4bd8c]">فهرست محصولات</h2>
+            <span className="text-xs text-white/40">{number(count)} نتیجه</span>
           </div>
 
           {loading ? (
-            <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-white/45">
-              <LoaderCircle
-                size={23}
-                className="animate-spin text-[#e4bd8c]"
-              />
-              در حال دریافت محصولات...
-            </div>
+            <div className="flex justify-center gap-3 p-14 text-sm text-white/50"><LoaderCircle className="animate-spin"/> در حال دریافت اطلاعات...</div>
           ) : products.length === 0 ? (
-            <div className="flex min-h-64 flex-col items-center justify-center gap-4 px-5 text-center">
-              <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#bd9568]/20 bg-[#bd9568]/10 text-[#e4bd8c]">
-                <Package size={28} />
-              </div>
-
-              <p className="font-bold">محصولی پیدا نشد</p>
-
-              <p className="text-xs text-white/40">
-                جست‌وجو یا فیلترها را تغییر بده یا محصول جدید ثبت کن.
-              </p>
-
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="mt-2 flex items-center gap-2 rounded-xl bg-[#bd9568] px-5 py-3 text-xs font-bold text-black"
-              >
-                <Plus size={16} />
-                ثبت محصول جدید
-              </button>
-            </div>
+            <div className="p-14 text-center text-sm text-white/40">محصولی با این شرایط پیدا نشد.</div>
           ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[900px] text-right">
-                  <thead>
-                    <tr className="border-b border-white/10 bg-black/20 text-[11px] text-white/45">
-                      <th className="px-5 py-4 font-medium">محصول</th>
-                      <th className="px-4 py-4 font-medium">کد محصول</th>
-                      <th className="px-4 py-4 font-medium">دسته‌بندی</th>
-                      <th className="px-4 py-4 font-medium">قیمت فروش</th>
-                      <th className="px-4 py-4 font-medium">موجودی</th>
-                      <th className="px-4 py-4 font-medium">وضعیت</th>
-                      <th className="px-5 py-4 text-center font-medium">عملیات</th>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[850px] text-right text-sm">
+                <thead className="bg-black/30 text-xs text-white/45">
+                  <tr>
+                    <th className="p-4">محصول</th><th className="p-4">کد</th><th className="p-4">قیمت فروش</th>
+                    <th className="p-4">موجودی</th><th className="p-4">انتشار</th><th className="p-4">ویژه</th><th className="p-4">عملیات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {products.map(product => (
+                    <tr key={product.id} className="border-t border-white/5 hover:bg-white/[.025]">
+                      <td className="p-4">
+                        <div className="flex items-center gap-3">
+                          <div className="h-12 w-12 overflow-hidden rounded-xl border border-white/10 bg-black/30">
+                            {product.image ? <img src={imageUrl(product.image)} alt={product.name} className="h-full w-full object-cover"/> : <Package className="m-3 text-white/20"/>}
+                          </div>
+                          <div><p className="font-bold">{product.name}</p><p className="mt-1 text-[10px] text-white/35">{typeof product.category === "object" ? product.category.name : "دسته‌بندی"}</p></div>
+                        </div>
+                      </td>
+                      <td dir="ltr" className="p-4 text-xs text-white/60">{product.sku}</td>
+                      <td className="p-4 text-xs text-[#e4bd8c]">{money(product.public_price)}</td>
+                      <td className="p-4">{number(product.stock_quantity)}</td>
+                      <td className="p-4"><span className={product.is_active ? "text-emerald-300" : "text-red-300"}>{product.is_active ? "فعال" : "غیرفعال"}</span></td>
+                      <td className="p-4">{product.is_featured ? <Star size={17} className="text-[#e4bd8c]"/> : "—"}</td>
+                      <td className="p-4">
+                        <div className="flex gap-2">
+                          <IconButton title="ویرایش" onClick={() => openEdit(product)}><Pencil size={16}/></IconButton>
+                          <IconButton title="گالری و قیمت پلکانی" onClick={() => openDetails(product)}><ImageIcon size={16}/></IconButton>
+                          <IconButton title="حذف" danger onClick={() => removeProduct(product)}><Trash2 size={16}/></IconButton>
+                        </div>
+                      </td>
                     </tr>
-                  </thead>
-
-                  <tbody>
-                    {products.map((product) => {
-                      const categoryName =
-                        typeof product.category === "object"
-                          ? product.category?.name
-                          : categories.find(
-                              (item) =>
-                                String(item.id) ===
-                                String(product.category)
-                            )?.name;
-
-                      return (
-                        <tr
-                          key={product.id}
-                          className="border-b border-white/[0.06] transition hover:bg-white/[0.025]"
-                        >
-                          <td className="px-5 py-4">
-                            <div className="flex items-center gap-3">
-                              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-black/30">
-                                {product.image ? (
-                                  <img
-                                    src={getImageUrl(product.image)}
-                                    alt={product.name}
-                                    className="h-full w-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="flex h-full items-center justify-center text-white/20">
-                                    <Package size={20} />
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="min-w-0">
-                                <p className="max-w-56 truncate text-sm font-bold">
-                                  {product.name}
-                                </p>
-
-                                {product.is_featured && (
-                                  <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#e4bd8c]">
-                                    <Star size={11} />
-                                    محصول ویژه
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-
-                          <td className="px-4 py-4">
-                            <span className="font-mono text-xs text-white/65">
-                              {product.sku}
-                            </span>
-                          </td>
-
-                          <td className="px-4 py-4 text-xs text-white/60">
-                            {categoryName || "—"}
-                          </td>
-
-                          <td className="px-4 py-4 text-xs font-bold text-[#e4bd8c]">
-                            {formatMoney(product.public_price)}
-                          </td>
-
-                          <td className="px-4 py-4">
-                            <span
-                              className={
-                                product.stock_quantity > 5
-                                  ? "text-xs text-emerald-300"
-                                  : product.stock_quantity > 0
-                                    ? "text-xs text-amber-300"
-                                    : "text-xs text-red-300"
-                              }
-                            >
-                              {formatNumber(product.stock_quantity)}
-                            </span>
-                          </td>
-
-                          <td className="px-4 py-4">
-                            <span
-                              className={
-                                product.is_active
-                                  ? "rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1.5 text-[10px] text-emerald-300"
-                                  : "rounded-full border border-red-500/20 bg-red-500/10 px-3 py-1.5 text-[10px] text-red-300"
-                              }
-                            >
-                              {product.is_active ? "فعال" : "غیرفعال"}
-                            </span>
-                          </td>
-
-                          <td className="px-5 py-4">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(product)}
-                                title="ویرایش محصول"
-                                className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#bd9568]/20 text-[#e4bd8c] transition hover:bg-[#bd9568]/10"
-                              >
-                                <Pencil size={15} />
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => deleteProduct(product)}
-                                title="حذف محصول"
-                                className="flex h-9 w-9 items-center justify-center rounded-lg border border-red-500/20 text-red-300 transition hover:bg-red-500/10"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* PAGINATION */}
-
-              <div className="flex flex-col justify-between gap-3 border-t border-white/10 px-5 py-4 sm:flex-row sm:items-center">
-                <p className="text-xs text-white/40">
-                  مجموع نتایج: {formatNumber(totalCount)}
-                </p>
-
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    disabled={!hasPrevious || page <= 1}
-                    onClick={() =>
-                      setPage((previous) => Math.max(1, previous - 1))
-                    }
-                    className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-xs text-white/65 disabled:opacity-30"
-                  >
-                    <ChevronRight size={15} />
-                    قبلی
-                  </button>
-
-                  <span className="text-xs text-[#e4bd8c]">
-                    {formatNumber(page)}
-                  </span>
-
-                  <button
-                    type="button"
-                    disabled={!hasNext}
-                    onClick={() => setPage((previous) => previous + 1)}
-                    className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-xs text-white/65 disabled:opacity-30"
-                  >
-                    بعدی
-                    <ChevronLeft size={15} />
-                  </button>
-                </div>
-              </div>
-            </>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-        </section>
 
-        {/* CATEGORIES AND BRANDS */}
-
-        <section className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-          <SmallCollectionCard
-            title="دسته‌بندی‌های موجود"
-            icon={<Boxes size={20} />}
-            items={categories.map((item) => item.name)}
-            empty="هنوز دسته‌بندی‌ای ثبت نشده است."
-          />
-
-          <SmallCollectionCard
-            title="برندهای موجود"
-            icon={<Tag size={20} />}
-            items={brands.map((item) => item.name)}
-            empty="هنوز برندی ثبت نشده است."
-          />
+          <div className="flex items-center justify-between border-t border-white/10 p-4">
+            <button disabled={!previous || loading} onClick={() => setPage(p => Math.max(1, p - 1))} className="page-btn"><ChevronRight size={16}/> قبلی</button>
+            <span className="text-xs text-white/40">صفحه {number(page)}</span>
+            <button disabled={!next || loading} onClick={() => setPage(p => p + 1)} className="page-btn">بعدی <ChevronLeft size={16}/></button>
+          </div>
         </section>
       </div>
 
-      {/* ====================================================
-          PRODUCT FORM MODAL
-      ==================================================== */}
-
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 overflow-y-auto bg-black/80 px-3 py-5 backdrop-blur-sm sm:px-6"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              closeModal();
-            }
-          }}
-        >
-          <div className="mx-auto w-full max-w-4xl overflow-hidden rounded-[26px] border border-[#bd9568]/25 bg-[#141311] shadow-2xl shadow-black/70">
-
-            {/* MODAL HEADER */}
-
-            <div className="flex items-center justify-between gap-3 border-b border-white/10 p-5 sm:p-6">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#bd9568]/20 bg-[#bd9568]/10 text-[#e4bd8c]">
-                  {editingProduct ? <Pencil size={20} /> : <Plus size={21} />}
-                </div>
-
-                <div>
-                  <h2 className="font-bold text-[#e4bd8c]">
-                    {editingProduct ? "ویرایش محصول" : "ثبت محصول جدید"}
-                  </h2>
-
-                  <p className="mt-1 text-[10px] text-white/40">
-                    اطلاعات محصول در دیتابیس فروشگاه ذخیره می‌شود.
-                  </p>
-                </div>
+      {modal && (
+        <Modal title={editing ? "ویرایش محصول" : "ثبت محصول جدید"} onClose={() => !saving && setModal(false)}>
+          <form onSubmit={saveProduct} className="space-y-6">
+            <Section title="اطلاعات اصلی" icon={<Package size={17}/>}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="نام محصول"><input required className="input" value={form.name} onChange={e => setField("name", e.target.value)}/></Field>
+                <Field label="شناسه آدرس"><input required dir="ltr" className="input text-left" value={form.slug} onChange={e => setField("slug", e.target.value)}/></Field>
+                <Field label="کد محصول"><input required dir="ltr" className="input text-left" value={form.sku} onChange={e => setField("sku", e.target.value)}/></Field>
+                <Field label="بارکد"><input dir="ltr" className="input text-left" value={form.barcode} onChange={e => setField("barcode", e.target.value)}/></Field>
+                <Field label="دسته‌بندی"><select required className="input" value={form.category} onChange={e => setField("category", e.target.value)}><option value="">انتخاب دسته‌بندی</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+                <Field label="برند"><select className="input" value={form.brand} onChange={e => setField("brand", e.target.value)}><option value="">بدون برند</option>{brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
               </div>
+            </Section>
 
-              <button
-                type="button"
-                onClick={closeModal}
-                disabled={saving}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 text-white/60 hover:text-white disabled:opacity-30"
-              >
-                <X size={19} />
+            <Section title="تصویر اصلی" icon={<ImagePlus size={17}/>}>
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex h-28 w-28 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/30">
+                  {preview ? <img src={preview} alt="پیش‌نمایش" className="h-full w-full object-contain"/> : <ImagePlus className="text-white/20"/>}
+                </div>
+                <label className="cursor-pointer rounded-xl border border-dashed border-[#bd9568]/50 px-5 py-4 text-sm text-[#e4bd8c]">
+                  انتخاب تصویر
+                  <input type="file" accept="image/*" className="hidden" onChange={e => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (!file.type.startsWith("image/") || file.size > 8 * 1024 * 1024) {
+                      setError("تصویر باید معتبر و حداکثر ۸ مگابایت باشد.");
+                      e.target.value = "";
+                      return;
+                    }
+                    setSelectedImage(file);
+                    setPreview(URL.createObjectURL(file));
+                  }}/>
+                </label>
+              </div>
+            </Section>
+
+            <Section title="توضیحات محصول" icon={<Tag size={17}/>}>
+              <Field label="توضیح کوتاه"><input className="input" value={form.short_description} onChange={e => setField("short_description", e.target.value)}/></Field>
+              <Field label="توضیحات کامل"><textarea className="input min-h-28" value={form.description} onChange={e => setField("description", e.target.value)}/></Field>
+            </Section>
+
+            <Section title="قیمت و انبار" icon={<Boxes size={17}/>}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="قیمت فروش (تومان)"><input type="number" min="0" required className="input" value={form.public_price} onChange={e => setField("public_price", e.target.value)}/></Field>
+                <Field label="قیمت خرید (تومان)"><input type="number" min="0" className="input" value={form.cost_price} onChange={e => setField("cost_price", e.target.value)}/></Field>
+                <Field label="موجودی انبار"><input type="number" min="0" step="1" className="input" value={form.stock_quantity} onChange={e => setField("stock_quantity", e.target.value)}/></Field>
+                <Field label="حداقل سفارش"><input type="number" min="1" className="input" value={form.minimum_order_quantity} onChange={e => setField("minimum_order_quantity", e.target.value)}/></Field>
+                <Field label="تعداد در کارتن"><input type="number" min="1" className="input" value={form.units_per_carton} onChange={e => setField("units_per_carton", e.target.value)}/></Field>
+                <Field label="وزن (گرم)"><input type="number" min="0" className="input" value={form.weight_grams} onChange={e => setField("weight_grams", e.target.value)}/></Field>
+              </div>
+            </Section>
+
+            <Section title="تنظیمات سئو" icon={<Search size={17}/>}>
+              <Field label="عنوان سئو"><input className="input" value={form.seo_title} onChange={e => setField("seo_title", e.target.value)}/></Field>
+              <Field label="توضیحات سئو"><textarea className="input min-h-20" value={form.seo_description} onChange={e => setField("seo_description", e.target.value)}/></Field>
+            </Section>
+
+            <Section title="وضعیت محصول" icon={<Eye size={17}/>}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Toggle label="فعال در فروشگاه" checked={form.is_active} onChange={v => setField("is_active", v)}/>
+                <Toggle label="محصول ویژه" checked={form.is_featured} onChange={v => setField("is_featured", v)}/>
+              </div>
+            </Section>
+
+            <div className="flex justify-end gap-3 border-t border-white/10 pt-5">
+              <button type="button" onClick={() => setModal(false)} className="rounded-xl border border-white/10 px-5 py-3 text-sm">انصراف</button>
+              <button disabled={saving} className="flex items-center gap-2 rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] px-7 py-3 font-bold text-black disabled:opacity-50">
+                {saving ? <LoaderCircle className="animate-spin"/> : <Save size={17}/>}
+                {saving ? "در حال ذخیره..." : "ذخیره محصول"}
               </button>
             </div>
-
-            {/* MODAL FORM */}
-
-            <form onSubmit={saveProduct} className="space-y-7 p-5 sm:p-7">
-              {error && (
-                <Message
-                  type="error"
-                  message={error}
-                  onClose={() => setError("")}
-                />
-              )}
-
-              {/* BASIC INFORMATION */}
-
-              <FormSection title="اطلاعات اصلی محصول" icon={<Package size={18} />}>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <Field label="نام محصول" required>
-                    <input
-                      value={form.name}
-                      onChange={(event) => updateField("name", event.target.value)}
-                      className="form-input"
-                      placeholder="نام کامل محصول"
-                      required
-                    />
-                  </Field>
-
-                  <Field label="شناسه آدرس (Slug)" required>
-                    <input
-                      value={form.slug}
-                      onChange={(event) => updateField("slug", event.target.value)}
-                      dir="ltr"
-                      className="form-input text-left"
-                      placeholder="product-name"
-                      required
-                    />
-                  </Field>
-
-                  <Field label="کد محصول (SKU)" required>
-                    <input
-                      value={form.sku}
-                      onChange={(event) => updateField("sku", event.target.value)}
-                      dir="ltr"
-                      className="form-input text-left"
-                      placeholder="JALALI-001"
-                      required
-                    />
-                  </Field>
-
-                  <Field label="بارکد">
-                    <input
-                      value={form.barcode}
-                      onChange={(event) => updateField("barcode", event.target.value)}
-                      dir="ltr"
-                      className="form-input text-left"
-                      placeholder="Barcode"
-                    />
-                  </Field>
-
-                  <Field label="دسته‌بندی" required>
-                    <select
-                      value={form.category}
-                      onChange={(event) => updateField("category", event.target.value)}
-                      className="form-input"
-                      required
-                    >
-                      <option value="">انتخاب دسته‌بندی</option>
-                      {categories.map((category) => (
-                        <option key={category.id} value={category.id}>
-                          {category.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-
-                  <Field label="برند">
-                    <select
-                      value={form.brand}
-                      onChange={(event) => updateField("brand", event.target.value)}
-                      className="form-input"
-                    >
-                      <option value="">بدون برند</option>
-                      {brands.map((brand) => (
-                        <option key={brand.id} value={brand.id}>
-                          {brand.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                </div>
-              </FormSection>
-
-              {/* IMAGE */}
-
-              <FormSection title="تصویر اصلی محصول" icon={<ImagePlus size={18} />}>
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-[180px_1fr]">
-                  <div className="flex aspect-square items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black/30">
-                    {imagePreview ? (
-                      <img
-                        src={imagePreview}
-                        alt="پیش‌نمایش محصول"
-                        className="h-full w-full object-contain"
-                      />
-                    ) : (
-                      <div className="flex flex-col items-center gap-2 text-white/25">
-                        <ImagePlus size={34} />
-                        <span className="text-[10px]">بدون تصویر</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-col justify-center gap-3">
-                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#bd9568]/40 bg-[#bd9568]/[0.05] px-4 py-5 text-sm text-[#e4bd8c] transition hover:bg-[#bd9568]/10">
-                      <ImagePlus size={19} />
-                      انتخاب تصویر محصول
-
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleImageSelection}
-                        className="hidden"
-                      />
-                    </label>
-
-                    <p className="text-[11px] leading-6 text-white/40">
-                      فرمت تصویر باید معتبر باشد و حجم آن حداکثر ۸ مگابایت باشد.
-                      در ویرایش محصول، اگر تصویر جدید انتخاب نکنی تصویر قبلی حفظ می‌شود.
-                    </p>
-
-                    {selectedImage && (
-                      <p className="break-all text-[10px] text-emerald-300">
-                        تصویر انتخاب‌شده: {selectedImage.name}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </FormSection>
-
-              {/* DESCRIPTION */}
-
-              <FormSection title="توضیحات محصول" icon={<Tag size={18} />}>
-                <div className="space-y-4">
-                  <Field label="توضیح کوتاه">
-                    <input
-                      value={form.short_description}
-                      onChange={(event) =>
-                        updateField("short_description", event.target.value)
-                      }
-                      className="form-input"
-                      placeholder="توضیح مختصر برای نمایش در کارت محصول"
-                      maxLength={350}
-                    />
-                  </Field>
-
-                  <Field label="توضیحات کامل">
-                    <textarea
-                      value={form.description}
-                      onChange={(event) =>
-                        updateField("description", event.target.value)
-                      }
-                      className="form-input min-h-32 resize-y"
-                      placeholder="توضیحات کامل، ویژگی‌ها و مشخصات محصول..."
-                    />
-                  </Field>
-                </div>
-              </FormSection>
-
-              {/* PRICES */}
-
-              <FormSection title="قیمت‌گذاری" icon={<Tag size={18} />}>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <Field label="قیمت فروش عمومی (تومان)" required>
-                    <input
-                      type="number"
-                      min="0"
-                      value={form.public_price}
-                      onChange={(event) =>
-                        updateField("public_price", event.target.value)
-                      }
-                      className="form-input"
-                      required
-                    />
-                  </Field>
-
-                  <Field label="قیمت خرید (تومان)">
-                    <input
-                      type="number"
-                      min="0"
-                      value={form.cost_price}
-                      onChange={(event) =>
-                        updateField("cost_price", event.target.value)
-                      }
-                      className="form-input"
-                    />
-                  </Field>
-                </div>
-              </FormSection>
-
-              {/* INVENTORY */}
-
-              <FormSection title="مدیریت موجودی و سفارش" icon={<Boxes size={18} />}>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label="موجودی انبار">
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={form.stock_quantity}
-                      onChange={(event) =>
-                        updateField("stock_quantity", event.target.value)
-                      }
-                      className="form-input"
-                    />
-                  </Field>
-
-                  <Field label="حداقل تعداد سفارش">
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={form.minimum_order_quantity}
-                      onChange={(event) =>
-                        updateField("minimum_order_quantity", event.target.value)
-                      }
-                      className="form-input"
-                    />
-                  </Field>
-
-                  <Field label="تعداد در هر کارتن">
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={form.units_per_carton}
-                      onChange={(event) =>
-                        updateField("units_per_carton", event.target.value)
-                      }
-                      className="form-input"
-                    />
-                  </Field>
-
-                  <Field label="وزن (گرم)">
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={form.weight_grams}
-                      onChange={(event) =>
-                        updateField("weight_grams", event.target.value)
-                      }
-                      className="form-input"
-                    />
-                  </Field>
-                </div>
-
-                <p className="mt-4 text-[10px] leading-6 text-white/35">
-                  وضعیت موجودی به‌صورت خودکار در بک‌اند و بر اساس تعداد موجودی تعیین می‌شود.
-                </p>
-              </FormSection>
-
-              {/* SEO */}
-
-              <FormSection title="تنظیمات موتورهای جست‌وجو" icon={<Barcode size={18} />}>
-                <div className="space-y-4">
-                  <Field label="عنوان سئو">
-                    <input
-                      value={form.seo_title}
-                      onChange={(event) =>
-                        updateField("seo_title", event.target.value)
-                      }
-                      className="form-input"
-                      maxLength={220}
-                    />
-                  </Field>
-
-                  <Field label="توضیحات سئو">
-                    <textarea
-                      value={form.seo_description}
-                      onChange={(event) =>
-                        updateField("seo_description", event.target.value)
-                      }
-                      className="form-input min-h-24 resize-y"
-                      maxLength={320}
-                    />
-                  </Field>
-                </div>
-              </FormSection>
-
-              {/* VISIBILITY */}
-
-              <FormSection title="وضعیت انتشار" icon={<Eye size={18} />}>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <ToggleField
-                    title="فعال در فروشگاه"
-                    description="محصول در فروشگاه عمومی قابل نمایش باشد."
-                    checked={form.is_active}
-                    onChange={(value) => updateField("is_active", value)}
-                  />
-
-                  <ToggleField
-                    title="محصول ویژه"
-                    description="محصول به‌عنوان محصول ویژه علامت‌گذاری شود."
-                    checked={form.is_featured}
-                    onChange={(value) => updateField("is_featured", value)}
-                  />
-                </div>
-              </FormSection>
-
-              {/* FOOTER */}
-
-              <div className="flex flex-col-reverse gap-3 border-t border-white/10 pt-5 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  disabled={saving}
-                  className="rounded-xl border border-white/10 px-7 py-4 text-sm text-white/65 transition hover:bg-white/5 disabled:opacity-40"
-                >
-                  انصراف
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="flex items-center justify-center gap-3 rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] px-8 py-4 text-sm font-bold text-black transition hover:brightness-110 disabled:opacity-50"
-                >
-                  {saving ? (
-                    <LoaderCircle size={19} className="animate-spin" />
-                  ) : (
-                    <Save size={19} />
-                  )}
-
-                  {saving
-                    ? "در حال ذخیره..."
-                    : editingProduct
-                      ? "ذخیره تغییرات محصول"
-                      : "ثبت محصول در فروشگاه"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </Modal>
       )}
 
-      {/* GLOBAL FORM STYLES */}
+      {collectionModal && (
+        <Modal title={`${collectionEditing ? "ویرایش" : "افزودن"} ${collectionModal === "category" ? "دسته‌بندی" : "برند"}`} onClose={() => setCollectionModal(null)}>
+          <form onSubmit={saveCollection} className="space-y-4">
+            <Field label="نام"><input required className="input" value={collectionName} onChange={e => setCollectionName(e.target.value)}/></Field>
+            <Field label="شناسه آدرس"><input required dir="ltr" className="input text-left" value={collectionSlug} onChange={e => setCollectionSlug(e.target.value)}/></Field>
+            <Field label="توضیحات"><textarea className="input min-h-24" value={collectionDescription} onChange={e => setCollectionDescription(e.target.value)}/></Field>
+            <Toggle label="فعال باشد" checked={collectionActive} onChange={setCollectionActive}/>
+            <button className="w-full rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] p-4 font-bold text-black"><Save size={17} className="ml-2 inline"/> ذخیره</button>
+          </form>
+        </Modal>
+      )}
+
+      {detailProduct && (
+        <Modal title={`گالری و قیمت پلکانی · ${detailProduct.name}`} onClose={() => { setDetailProduct(null); setGallery([]); setTiers([]); }}>
+          <div className="space-y-7">
+            <Section title="گالری تصاویر" icon={<ImageIcon size={17}/>}>
+              <form onSubmit={addGalleryImage} className="mb-4 space-y-3 rounded-xl border border-white/10 p-4">
+                <input type="file" accept="image/*" onChange={e => setGalleryFile(e.target.files?.[0] || null)} className="block w-full text-xs text-white/60"/>
+                <input className="input" placeholder="متن جایگزین تصویر" value={galleryAlt} onChange={e => setGalleryAlt(e.target.value)}/>
+                <button className="rounded-lg bg-[#bd9568] px-4 py-2 text-sm font-bold text-black">افزودن تصویر</button>
+              </form>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {gallery.map(item => (
+                  <div key={item.id} className="relative overflow-hidden rounded-xl border border-white/10">
+                    <img src={imageUrl(item.image)} alt={item.alt_text || ""} className="h-32 w-full object-cover"/>
+                    <button onClick={() => deleteGalleryImage(item)} className="absolute left-2 top-2 rounded-lg bg-red-600 p-2"><Trash2 size={14}/></button>
+                  </div>
+                ))}
+                {!gallery.length && <p className="text-xs text-white/40">تصویری در گالری ثبت نشده است.</p>}
+              </div>
+            </Section>
+
+            <Section title="قیمت‌گذاری پلکانی عمده" icon={<Tag size={17}/>}>
+              <form onSubmit={addTier} className="grid gap-3 rounded-xl border border-white/10 p-4 sm:grid-cols-3">
+                <Field label="حداقل تعداد"><input type="number" min="1" className="input" value={tierQuantity} onChange={e => setTierQuantity(e.target.value)}/></Field>
+                <Field label="قیمت هر واحد"><input type="number" min="0" className="input" value={tierPrice} onChange={e => setTierPrice(e.target.value)}/></Field>
+                <button className="self-end rounded-xl bg-[#bd9568] p-3 font-bold text-black">ثبت قیمت</button>
+              </form>
+              <div className="mt-3 space-y-2">
+                {tiers.map(tier => (
+                  <div key={tier.id} className="flex items-center justify-between rounded-xl border border-white/10 p-3 text-sm">
+                    <span>از {number(tier.minimum_quantity)} عدد · {money(tier.unit_price)}</span>
+                    <button onClick={() => deleteTier(tier)} className="text-red-300"><Trash2 size={16}/></button>
+                  </div>
+                ))}
+                {!tiers.length && <p className="text-xs text-white/40">قیمت پلکانی ثبت نشده است.</p>}
+              </div>
+            </Section>
+          </div>
+        </Modal>
+      )}
 
       <style jsx global>{`
-        .form-input {
-          width: 100%;
-          min-width: 0;
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          border-radius: 12px;
-          background: rgba(0, 0, 0, 0.3);
-          padding: 14px 15px;
-          color: white;
-          font-size: 13px;
-          outline: none;
-          transition: border-color 150ms ease;
+        .input {
+          width: 100%; min-width: 0; border: 1px solid rgba(255,255,255,.11);
+          border-radius: 12px; background: rgba(0,0,0,.3); padding: 13px 14px;
+          color: white; font-size: 13px; outline: none;
         }
-
-        .form-input:focus {
-          border-color: rgba(189, 149, 104, 0.75);
-        }
-
-        .form-input::placeholder {
-          color: rgba(255, 255, 255, 0.25);
-        }
-
-        .form-input option {
-          color: white;
-          background: #141311;
-        }
+        .input:focus { border-color: rgba(217,173,120,.8); }
+        .input::placeholder { color: rgba(255,255,255,.3); }
+        .input option { background: #171511; color: white; }
+        .page-btn { display:flex; align-items:center; gap:7px; border:1px solid rgba(255,255,255,.1); border-radius:10px; padding:9px 13px; font-size:12px; }
+        .page-btn:disabled { opacity:.3; cursor:not-allowed; }
       `}</style>
     </main>
   );
 }
 
-// ============================================================
-// REUSABLE COMPONENTS
-// ============================================================
-
-function Message({
-  type,
-  message,
-  onClose,
-}: {
-  type: "error" | "success";
-  message: string;
-  onClose?: () => void;
-}) {
-  const isError = type === "error";
-
+function Notice({ type, text, onClose }: { type: "error" | "success"; text: string; onClose: () => void }) {
+  const bad = type === "error";
   return (
-    <div
-      className={
-        "mb-5 flex items-start justify-between gap-3 rounded-xl border p-4 text-xs leading-6 " +
-        (isError
-          ? "border-red-500/20 bg-red-500/10 text-red-300"
-          : "border-emerald-500/20 bg-emerald-500/10 text-emerald-300")
-      }
-    >
-      <div className="flex items-start gap-2">
-        {isError ? (
-          <AlertTriangle size={17} className="mt-1 shrink-0" />
-        ) : (
-          <CheckCircle2 size={17} className="mt-1 shrink-0" />
-        )}
-
-        <span>{message}</span>
-      </div>
-
-      {onClose && (
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 opacity-60 hover:opacity-100"
-        >
-          <X size={16} />
-        </button>
-      )}
+    <div className={`mb-4 flex items-start justify-between gap-3 rounded-xl border p-4 text-xs leading-6 ${bad ? "border-red-500/30 bg-red-500/10 text-red-300" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"}`}>
+      <span className="flex items-start gap-2">{bad ? <AlertTriangle size={16}/> : <CheckCircle2 size={16}/>} {text}</span>
+      <button onClick={onClose}><X size={15}/></button>
     </div>
   );
 }
 
-function SummaryCard({
-  icon,
-  title,
-  value,
-}: {
-  icon: ReactNode;
-  title: string;
-  value: string;
-}) {
+function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
     <div className="rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-5">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-white/45">{title}</span>
-        <span className="text-[#e4bd8c]">{icon}</span>
-      </div>
-
-      <p className="mt-4 text-2xl font-black text-[#e4bd8c]">
-        {value}
-      </p>
+      <div className="flex items-center justify-between text-xs text-white/45">{label}<span className="text-[#e4bd8c]">{icon}</span></div>
+      <p className="mt-4 text-2xl font-black text-[#e4bd8c]">{value}</p>
     </div>
   );
 }
 
-function Field({
-  label,
-  required,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <label className="block min-w-0">
-      <span className="mb-2 block text-xs text-white/60">
-        {label}
-        {required && <span className="mr-1 text-red-300">*</span>}
-      </span>
-      {children}
-    </label>
-  );
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="block space-y-2 text-xs text-white/60">{label}{children}</label>;
 }
 
-function FormSection({
-  title,
-  icon,
-  children,
-}: {
-  title: string;
-  icon: ReactNode;
-  children: ReactNode;
-}) {
+function Section({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
   return (
-    <section>
-      <div className="mb-4 flex items-center gap-2 text-[#e4bd8c]">
-        {icon}
-        <h3 className="text-sm font-bold">{title}</h3>
-      </div>
+    <section className="space-y-4">
+      <h3 className="flex items-center gap-2 text-sm font-bold text-[#e4bd8c]">{icon}{title}</h3>
       {children}
     </section>
   );
 }
 
-function ToggleField({
-  title,
-  description,
-  checked,
-  onChange,
-}: {
-  title: string;
-  description: string;
-  checked: boolean;
-  onChange: (value: boolean) => void;
-}) {
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/10 bg-black/20 p-4">
-      <span className="min-w-0">
-        <span className="block text-sm font-bold">{title}</span>
-        <span className="mt-1 block text-[10px] leading-5 text-white/40">
-          {description}
-        </span>
-      </span>
-
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="h-5 w-5 shrink-0 accent-[#bd9568]"
-      />
+    <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 p-4 text-sm">
+      {label}<input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} className="h-5 w-5 accent-[#bd9568]"/>
     </label>
   );
 }
 
-function SmallCollectionCard({
-  title,
-  icon,
-  items,
-  empty,
+function IconButton({ children, onClick, title, danger }: { children: ReactNode; onClick: () => void; title: string; danger?: boolean }) {
+  return <button type="button" title={title} onClick={onClick} className={`rounded-lg border p-2 ${danger ? "border-red-500/20 text-red-300 hover:bg-red-500/10" : "border-white/10 text-white/60 hover:bg-white/10"}`}>{children}</button>;
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 p-3 backdrop-blur-sm">
+      <div className="my-auto max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-3xl border border-[#bd9568]/25 bg-[#141311]">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/10 bg-[#141311] p-5">
+          <h2 className="font-black text-[#e4bd8c]">{title}</h2>
+          <button onClick={onClose} className="rounded-xl border border-white/10 p-2"><X size={18}/></button>
+        </div>
+        <div className="p-5 sm:p-7">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function CollectionPanel({
+  title, icon, items, onAdd, onEdit, onDelete,
 }: {
   title: string;
   icon: ReactNode;
-  items: string[];
-  empty: string;
+  items: (Category | Brand)[];
+  onAdd: () => void;
+  onEdit: (item: any) => void;
+  onDelete: (item: any) => void;
 }) {
   return (
     <div className="rounded-2xl border border-[#bd9568]/20 bg-[#141311] p-5">
-      <div className="mb-4 flex items-center gap-2 text-[#e4bd8c]">
-        {icon}
-        <h3 className="text-sm font-bold">{title}</h3>
+      <div className="mb-4 flex items-center justify-between">
+        <h3 className="flex items-center gap-2 text-sm font-bold text-[#e4bd8c]">{icon}{title}</h3>
+        <button onClick={onAdd} className="flex items-center gap-1 rounded-lg bg-[#bd9568] px-3 py-2 text-xs font-bold text-black"><Plus size={14}/> افزودن</button>
       </div>
-
-      {items.length ? (
-        <div className="flex flex-wrap gap-2">
-          {items.map((item, index) => (
-            <span
-              key={`${item}-${index}`}
-              className="rounded-lg border border-white/10 bg-black/25 px-3 py-2 text-[11px] text-white/65"
-            >
-              {item}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <p className="text-xs text-white/35">{empty}</p>
-      )}
+      <div className="space-y-2">
+        {items.map(item => (
+          <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+            <div className="min-w-0"><p className="truncate text-sm">{item.name}</p><p dir="ltr" className="mt-1 truncate text-left text-[10px] text-white/30">{item.slug}</p></div>
+            <div className="flex gap-2">
+              <IconButton title="ویرایش" onClick={() => onEdit(item)}><Pencil size={14}/></IconButton>
+              <IconButton title="حذف" danger onClick={() => onDelete(item)}><Trash2 size={14}/></IconButton>
+            </div>
+          </div>
+        ))}
+        {!items.length && <p className="py-4 text-center text-xs text-white/35">موردی ثبت نشده است.</p>}
+      </div>
     </div>
   );
-    }
+            }
