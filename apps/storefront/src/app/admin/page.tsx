@@ -21,12 +21,12 @@ import {
   Store,
   Layers,
   Tag,
-  Truck,
   Wallet,
   Globe,
 } from "lucide-react";
 
 import AdminProductsPage from "./products/page";
+import AdminOrdersPage from "./orders/page";
 
 const API = (
   process.env.NEXT_PUBLIC_API_BASE_URL ||
@@ -163,7 +163,9 @@ async function getCsrfToken(): Promise<string> {
   const data = await readJson(response);
 
   if (!response.ok) {
-    throw new Error(data?.detail || "دریافت توکن امنیتی ناموفق بود.");
+    throw new Error(
+      data?.detail || "دریافت توکن امنیتی ناموفق بود."
+    );
   }
 
   const token =
@@ -245,14 +247,17 @@ export default function AdminDashboardPage() {
       if (!response.ok) {
         const data = await readJson(response);
         throw new Error(
-          data?.detail || `خروج ناموفق بود: HTTP ${response.status}`
+          data?.detail ||
+          `خروج ناموفق بود: HTTP ${response.status}`
         );
       }
 
       window.location.href = "/";
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "خروج ناموفق بود."
+        e instanceof Error
+          ? e.message
+          : "خروج ناموفق بود."
       );
     } finally {
       setLogoutLoading(false);
@@ -263,7 +268,11 @@ export default function AdminDashboardPage() {
     setActive(id);
     setMobileMenu(false);
 
-    if (id !== "overview" && id !== "products") {
+    if (
+      id !== "overview" &&
+      id !== "products" &&
+      id !== "orders"
+    ) {
       const item = MODULES.find(module => module.id === id);
 
       if (item) {
@@ -271,6 +280,10 @@ export default function AdminDashboardPage() {
       }
     }
   }
+
+  const currentModule = MODULES.find(
+    item => item.id === active
+  );
 
   if (checking) {
     return (
@@ -318,10 +331,10 @@ export default function AdminDashboardPage() {
           )}
 
           <a
-            href="/admin"
+            href="/"
             className="mt-6 block rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] p-4 font-bold text-black"
           >
-            ورود مدیریت
+            بازگشت به صفحه ورود
           </a>
 
           <button
@@ -335,10 +348,6 @@ export default function AdminDashboardPage() {
       </main>
     );
   }
-
-  const currentModule = MODULES.find(
-    item => item.id === active
-  );
 
   return (
     <main
@@ -450,7 +459,10 @@ export default function AdminDashboardPage() {
               className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm text-red-300 hover:bg-red-500/10 disabled:opacity-50"
             >
               {logoutLoading ? (
-                <LoaderCircle size={17} className="animate-spin" />
+                <LoaderCircle
+                  size={17}
+                  className="animate-spin"
+                />
               ) : (
                 <LogOut size={17} />
               )}
@@ -494,7 +506,10 @@ export default function AdminDashboardPage() {
 
           {error && (
             <div className="mx-4 mt-4 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-xs leading-6 text-red-300 sm:mx-6">
-              <AlertTriangle size={17} className="mt-1 shrink-0" />
+              <AlertTriangle
+                size={17}
+                className="mt-1 shrink-0"
+              />
               {error}
             </div>
           )}
@@ -502,6 +517,10 @@ export default function AdminDashboardPage() {
           {active === "products" ? (
             <div className="min-w-0">
               <AdminProductsPage />
+            </div>
+          ) : active === "orders" ? (
+            <div className="min-w-0">
+              <AdminOrdersPage />
             </div>
           ) : (
             <div className="p-5 sm:p-8">
