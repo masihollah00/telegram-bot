@@ -1,1445 +1,1093 @@
+
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-Search,
-RefreshCw,
-Eye,
-X,
-Package,
-Truck,
-CheckCircle2,
-Clock3,
-AlertTriangle,
-ChevronRight,
-ChevronLeft,
-ClipboardList,
-MapPin,
-User,
-CreditCard,
-Save,
-LoaderCircle,
-Filter,
-FileText,
+  Activity,
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  Copy,
+  Eye,
+  LoaderCircle,
+  Package,
+  RefreshCw,
+  Search,
+  Send,
+  ShoppingBag,
+  Truck,
+  X,
 } from "lucide-react";
 
+const API = (
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  "https://jalali-backend.onrender.com"
+).replace(/\/+$/, "");
+
+const ENDPOINTS = {
+  orders: "/api/admin/store/orders/",
+  me: "/api/store/admin/auth/me/",
+  csrf: "/api/store/admin/auth/csrf/",
+};
+
 type OrderItem = {
-id: string;
-product_name: string;
-product_sku: string;
-quantity: number;
-unit_price: number | string;
-discount_amount: number | string;
-line_total: number | string;
+  id: string;
+  product_name: string;
+  product_sku: string;
+  quantity: number;
+  unit_price: number;
+  discount_amount: number;
+  line_total: number;
 };
 
 type StatusHistory = {
-id: string;
-old_status: string;
-new_status: string;
-description: string;
-changed_by_name?: string | null;
-created_at: string;
+  id: string;
+  old_status: string;
+  new_status: string;
+  description: string;
+  changed_by_name?: string | null;
+  created_at: string;
 };
 
 type Order = {
-id: string;
-order_number: string;
-status: string;
-payment_status: string;
-subtotal: number | string;
-discount_amount: number | string;
-shipping_amount: number | string;
-tax_amount: number | string;
-total_amount: number | string;
-currency: string;
-customer_name: string;
-customer_phone: string;
-customer_email: string;
-province: string;
-city: string;
-postal_code: string;
-shipping_address: string;
-customer_note: string;
-tracking_code: string;
-placed_at: string;
-confirmed_at: string | null;
-shipped_at: string | null;
-delivered_at: string | null;
-created_at: string;
-updated_at: string;
-items: OrderItem[];
-status_history: StatusHistory[];
+  id: string;
+  order_number: string;
+  status: string;
+  payment_status: string;
+  subtotal: number;
+  discount_amount: number;
+  shipping_amount: number;
+  tax_amount: number;
+  total_amount: number;
+  currency: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email: string;
+  province: string;
+  city: string;
+  postal_code: string;
+  shipping_address: string;
+  customer_note: string;
+  tracking_code: string;
+  placed_at: string;
+  confirmed_at: string | null;
+  shipped_at: string | null;
+  delivered_at: string | null;
+  created_at: string;
+  updated_at: string;
+  items?: OrderItem[];
+  status_history?: StatusHistory[];
 };
 
-const API = (
-process.env.NEXT_PUBLIC_API_BASE_URL ||
-"https://jalali-backend.onrender.com"
-).replace(//+$/, "");
-
-const ORDERS_URL = "${API}/api/admin/store/orders/";
-
-const ORDER_STATUSES = [
-{ value: "pending", label: "در انتظار بررسی" },
-{ value: "confirmed", label: "تأیید شده" },
-{ value: "processing", label: "در حال آماده‌سازی" },
-{ value: "shipped", label: "ارسال شده" },
-{ value: "delivered", label: "تحویل شده" },
-{ value: "cancelled", label: "لغو شده" },
-{ value: "refunded", label: "مرجوع شده" },
-];
-
-const PAYMENT_STATUSES = [
-{ value: "unpaid", label: "پرداخت نشده" },
-{ value: "pending", label: "در انتظار پرداخت" },
-{ value: "paid", label: "پرداخت شده" },
-{ value: "failed", label: "ناموفق" },
-{ value: "refunded", label: "بازپرداخت شده" },
-];
-
-function money(value: number | string | undefined) {
-const amount = Number(value || 0);
-return new Intl.NumberFormat("fa-IR").format(
-Number.isFinite(amount) ? amount : 0
-);
-}
-
-function dateText(value?: string | null) {
-if (!value) return "—";
-
-const date = new Date(value);
-if (Number.isNaN(date.getTime())) return "—";
-
-return new Intl.DateTimeFormat("fa-IR", {
-dateStyle: "medium",
-timeStyle: "short",
-}).format(date);
-}
-
-function statusLabel(value: string) {
-return (
-ORDER_STATUSES.find((item) => item.value === value)?.label ||
-value ||
-"نامشخص"
-);
-}
-
-function paymentLabel(value: string) {
-return (
-PAYMENT_STATUSES.find((item) => item.value === value)?.label ||
-value ||
-"نامشخص"
-);
-}
-
-function statusStyle(value: string) {
-const styles: Record<string, string> = {
-pending: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-confirmed: "border-sky-500/30 bg-sky-500/10 text-sky-300",
-processing: "border-violet-500/30 bg-violet-500/10 text-violet-300",
-shipped: "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
-delivered: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-cancelled: "border-rose-500/30 bg-rose-500/10 text-rose-300",
-refunded: "border-orange-500/30 bg-orange-500/10 text-orange-300",
+type Paginated<T> = {
+  count?: number;
+  next?: string | null;
+  previous?: string | null;
+  results?: T[];
 };
 
-return styles[value] || "border-white/10 bg-white/5 text-white/60";
+const STATUS_LABELS: Record<string, string> = {
+  pending: "در انتظار بررسی",
+  confirmed: "تأیید شده",
+  processing: "در حال آماده‌سازی",
+  shipped: "ارسال شده",
+  delivered: "تحویل شده",
+  cancelled: "لغو شده",
+  refunded: "مرجوع شده",
+};
+
+const PAYMENT_LABELS: Record<string, string> = {
+  unpaid: "پرداخت نشده",
+  pending: "در انتظار پرداخت",
+  paid: "پرداخت شده",
+  failed: "پرداخت ناموفق",
+  refunded: "بازپرداخت شده",
+};
+
+const STATUS_COLORS: Record<string, string> = {
+  pending: "border-amber-400/30 bg-amber-400/10 text-amber-200",
+  confirmed: "border-sky-400/30 bg-sky-400/10 text-sky-200",
+  processing: "border-violet-400/30 bg-violet-400/10 text-violet-200",
+  shipped: "border-blue-400/30 bg-blue-400/10 text-blue-200",
+  delivered: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200",
+  cancelled: "border-red-400/30 bg-red-400/10 text-red-200",
+  refunded: "border-orange-400/30 bg-orange-400/10 text-orange-200",
+};
+
+const PAYMENT_COLORS: Record<string, string> = {
+  paid: "text-emerald-300",
+  unpaid: "text-amber-200",
+  pending: "text-sky-200",
+  failed: "text-red-300",
+  refunded: "text-orange-200",
+};
+
+const NEXT_STATUSES: Record<string, string[]> = {
+  pending: ["confirmed", "cancelled"],
+  confirmed: ["processing", "cancelled"],
+  processing: ["shipped", "cancelled"],
+  shipped: ["delivered"],
+  delivered: [],
+  cancelled: [],
+  refunded: [],
+};
+
+function number(value: number | string | null | undefined) {
+  const parsed = Number(value || 0);
+  return new Intl.NumberFormat("fa-IR").format(
+    Number.isFinite(parsed) ? parsed : 0
+  );
 }
 
-function paymentStyle(value: string) {
-if (value === "paid") {
-return "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+function money(value: number | string | null | undefined) {
+  return `${number(value)} تومان`;
 }
 
-if (value === "failed" || value === "refunded") {
-return "border-rose-500/30 bg-rose-500/10 text-rose-300";
+function date(value?: string | null) {
+  if (!value) return "—";
+
+  const parsed = new Date(value);
+
+  if (Number.isNaN(parsed.getTime())) return "—";
+
+  return new Intl.DateTimeFormat("fa-IR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(parsed);
 }
 
-return "border-amber-500/30 bg-amber-500/10 text-amber-300";
+function readableError(data: any, fallback: string) {
+  if (!data) return fallback;
+
+  if (typeof data === "string") return data;
+
+  if (Array.isArray(data)) {
+    return data.map((item) => readableError(item, "")).filter(Boolean).join("، ");
+  }
+
+  if (typeof data === "object") {
+    const direct =
+      data.detail ||
+      data.message ||
+      data.error;
+
+    if (typeof direct === "string") return direct;
+
+    const messages = Object.entries(data)
+      .map(([key, value]) => {
+        const message = readableError(value, "");
+        return message ? `${key}: ${message}` : "";
+      })
+      .filter(Boolean);
+
+    return messages.join(" | ") || fallback;
+  }
+
+  return fallback;
 }
 
 function getCookie(name: string) {
-if (typeof document === "undefined") return "";
+  if (typeof document === "undefined") return "";
 
-const prefix = "${name}=";
+  const prefix = `${name}=`;
+  const found = document.cookie
+    .split(";")
+    .map((item) => item.trim())
+    .find((item) => item.startsWith(prefix));
 
-const item = document.cookie
-.split(";")
-.map((part) => part.trim())
-.find((part) => part.startsWith(prefix));
+  if (!found) return "";
 
-return item ? decodeURIComponent(item.slice(prefix.length)) : "";
+  try {
+    return decodeURIComponent(found.slice(prefix.length));
+  } catch {
+    return found.slice(prefix.length);
+  }
 }
 
-async function readResponse(response: Response) {
-const text = await response.text();
+async function request<T = any>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  headers.set("Accept", "application/json");
 
-let data: any = {};
+  const response = await fetch(API + path, {
+    ...options,
+    headers,
+    credentials: "include",
+    cache: "no-store",
+  });
 
-try {
-data = text ? JSON.parse(text) : {};
-} catch {
-data = {
-detail: text || "پاسخ سرور قابل خواندن نیست.",
-};
+  const raw = await response.text();
+  let data: any = null;
+
+  if (raw) {
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error(
+        `پاسخ سرور معتبر نیست. کد HTTP: ${response.status}`
+      );
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      readableError(data, `خطای سرور: ${response.status}`)
+    );
+  }
+
+  return data as T;
 }
 
-if (!response.ok) {
-const message =
-data?.detail ||
-data?.message ||
-data?.error ||
-"خطای سرور: ${response.status}";
+async function csrfToken() {
+  const data = await request<any>(ENDPOINTS.csrf);
 
-throw new Error(
-  typeof message === "string"
-    ? message
-    : `خطای سرور: ${response.status}`
-);
+  const token =
+    data?.csrfToken ||
+    data?.csrf_token ||
+    getCookie("csrftoken");
 
+  if (!token) {
+    throw new Error("توکن امنیتی دریافت نشد. دوباره وارد پنل شو.");
+  }
+
+  return token;
 }
 
-return data;
+async function postAction(path: string, body: object) {
+  const token = await csrfToken();
+
+  return request(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": token,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+function StatusBadge({ value }: { value: string }) {
+  return (
+    <span
+      className={`inline-flex rounded-full border px-3 py-1 text-[11px] ${
+        STATUS_COLORS[value] || "border-white/10 bg-white/5 text-white/60"
+      }`}
+    >
+      {STATUS_LABELS[value] || value || "نامشخص"}
+    </span>
+  );
+}
+
+function PaymentBadge({ value }: { value: string }) {
+  return (
+    <span
+      className={`text-xs ${
+        PAYMENT_COLORS[value] || "text-white/50"
+      }`}
+    >
+      {PAYMENT_LABELS[value] || value || "نامشخص"}
+    </span>
+  );
+}
+
+function Panel({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-2xl border border-white/10 bg-[#141311] p-5">
+      <h3 className="mb-4 text-sm font-black text-[#e4bd8c]">
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function Info({
+  label,
+  value,
+}: {
+  label: string;
+  value?: string | number | null;
+}) {
+  return (
+    <div className="min-w-0 rounded-xl border border-white/10 bg-black/20 p-3">
+      <p className="text-[10px] text-white/40">{label}</p>
+      <p className="mt-2 break-words text-sm text-white/85">
+        {value === null || value === undefined || value === ""
+          ? "—"
+          : String(value)}
+      </p>
+    </div>
+  );
 }
 
 export default function AdminOrdersPage() {
-const [orders, setOrders] = useState<Order[]>([]);
-const [selected, setSelected] = useState<Order | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [selected, setSelected] = useState<Order | null>(null);
 
-const [search, setSearch] = useState("");
-const [statusFilter, setStatusFilter] = useState("");
-const [paymentFilter, setPaymentFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [paymentStatus, setPaymentStatus] = useState("");
 
-const [page, setPage] = useState(1);
-const [count, setCount] = useState(0);
-const [hasNext, setHasNext] = useState(false);
-const [hasPrevious, setHasPrevious] = useState(false);
+  const [page, setPage] = useState(1);
+  const [count, setCount] = useState(0);
+  const [hasNext, setHasNext] = useState(false);
+  const [hasPrevious, setHasPrevious] = useState(false);
 
-const [loading, setLoading] = useState(true);
-const [saving, setSaving] = useState(false);
-const [sessionReady, setSessionReady] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
 
-const [error, setError] = useState("");
-const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
-const [newStatus, setNewStatus] = useState("");
-const [statusDescription, setStatusDescription] = useState("");
+  const [statusDescription, setStatusDescription] = useState("");
+  const [trackingCode, setTrackingCode] = useState("");
 
-const [trackingCode, setTrackingCode] = useState("");
-const [trackingError, setTrackingError] = useState("");
+  const [statusTarget, setStatusTarget] = useState("");
 
-const csrfToken = useCallback(() => {
-return getCookie("csrftoken");
-}, []);
+  const pageSize = 20;
 
-const prepareSession = useCallback(async () => {
-const csrfResponse = await fetch(
-"${API}/api/store/admin/auth/csrf/",
-{
-method: "GET",
-credentials: "include",
-cache: "no-store",
-}
-);
+  const loadOrders = useCallback(async () => {
+    setLoading(true);
+    setError("");
 
-if (!csrfResponse.ok) {
-  throw new Error("دریافت اطلاعات امنیتی نشست ناموفق بود.");
-}
+    try {
+      const params = new URLSearchParams();
+      params.set("page", String(page));
 
-const response = await fetch(
-  `${API}/api/store/admin/auth/me/`,
-  {
-    method: "GET",
-    credentials: "include",
-    cache: "no-store",
-  }
-);
+      if (search.trim()) params.set("search", search.trim());
+      if (status) params.set("status", status);
+      if (paymentStatus) {
+        params.set("payment_status", paymentStatus);
+      }
 
-if (!response.ok) {
-  throw new Error(
-    "نشست مدیریت معتبر نیست. ابتدا وارد پنل مدیریت شوید."
-  );
-}
-
-const data = await readResponse(response);
-
-if (!data?.success || !data?.user) {
-  throw new Error("دسترسی مدیریت تأیید نشد.");
-}
-
-}, []);
-
-const loadOrders = useCallback(async () => {
-setLoading(true);
-setError("");
-
-try {
-  const params = new URLSearchParams();
-
-  params.set("page", String(page));
-
-  if (search.trim()) {
-    params.set("search", search.trim());
-  }
-
-  if (statusFilter) {
-    params.set("status", statusFilter);
-  }
-
-  if (paymentFilter) {
-    params.set("payment_status", paymentFilter);
-  }
-
-  const response = await fetch(
-    `${ORDERS_URL}?${params.toString()}`,
-    {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-      headers: {
-        Accept: "application/json",
-      },
-    }
-  );
-
-  const data = await readResponse(response);
-
-  const rows: Order[] = Array.isArray(data)
-    ? data
-    : Array.isArray(data?.results)
-      ? data.results
-      : Array.isArray(data?.data)
-        ? data.data
-        : [];
-
-  setOrders(rows);
-
-  setCount(
-    typeof data?.count === "number"
-      ? data.count
-      : rows.length
-  );
-
-  setHasNext(Boolean(data?.next));
-  setHasPrevious(Boolean(data?.previous));
-} catch (err: any) {
-  setError(
-    err?.message || "دریافت سفارش‌ها ناموفق بود."
-  );
-  setOrders([]);
-  setCount(0);
-  setHasNext(false);
-  setHasPrevious(false);
-} finally {
-  setLoading(false);
-}
-
-}, [page, search, statusFilter, paymentFilter]);
-
-useEffect(() => {
-let active = true;
-
-async function initialize() {
-  try {
-    await prepareSession();
-
-    if (active) {
-      setSessionReady(true);
-    }
-  } catch (err: any) {
-    if (active) {
-      setError(
-        err?.message || "اتصال به پنل مدیریت برقرار نشد."
+      const data = await request<any>(
+        `${ENDPOINTS.orders}?${params.toString()}`
       );
+
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.results)
+          ? data.results
+          : Array.isArray(data?.data)
+            ? data.data
+            : [];
+
+      setOrders(list);
+      setCount(
+        typeof data?.count === "number"
+          ? data.count
+          : list.length
+      );
+      setHasNext(Boolean(data?.next));
+      setHasPrevious(Boolean(data?.previous));
+    } catch (err) {
+      setOrders([]);
+      setCount(0);
+      setHasNext(false);
+      setHasPrevious(false);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "دریافت سفارش‌ها ناموفق بود."
+      );
+    } finally {
       setLoading(false);
     }
+  }, [page, search, status, paymentStatus]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadOrders();
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [loadOrders]);
+
+  const stats = useMemo(() => {
+    return {
+      pending: orders.filter((item) => item.status === "pending").length,
+      processing: orders.filter((item) => item.status === "processing").length,
+      shipped: orders.filter((item) => item.status === "shipped").length,
+      delivered: orders.filter((item) => item.status === "delivered").length,
+    };
+  }, [orders]);
+
+  async function openDetails(order: Order) {
+    setSelected(order);
+    setStatusDescription("");
+    setTrackingCode(order.tracking_code || "");
+    setStatusTarget("");
+    setDetailLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const detail = await request<Order>(
+        `${ENDPOINTS.orders}${encodeURIComponent(order.id)}/`
+      );
+
+      setSelected(detail);
+      setTrackingCode(detail.tracking_code || "");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "دریافت جزئیات سفارش ناموفق بود."
+      );
+    } finally {
+      setDetailLoading(false);
+    }
   }
-}
 
-initialize();
+  async function refreshSelected() {
+    if (!selected) return;
 
-return () => {
-  active = false;
-};
+    try {
+      const detail = await request<Order>(
+        `${ENDPOINTS.orders}${encodeURIComponent(selected.id)}/`
+      );
 
-}, [prepareSession]);
-
-useEffect(() => {
-if (!sessionReady) return;
-
-loadOrders();
-
-}, [sessionReady, loadOrders]);
-
-const refresh = async () => {
-setError("");
-
-try {
-  await prepareSession();
-  await loadOrders();
-} catch (err: any) {
-  setError(
-    err?.message || "به‌روزرسانی اطلاعات انجام نشد."
-  );
-}
-
-};
-
-const openOrder = (order: Order) => {
-setSelected(order);
-setNewStatus(order.status);
-setStatusDescription("");
-setTrackingCode(order.tracking_code || "");
-setTrackingError("");
-setNotice("");
-};
-
-const loadOrderDetail = async (id: string) => {
-const response = await fetch(
-"${ORDERS_URL}${id}/",
-{
-method: "GET",
-credentials: "include",
-cache: "no-store",
-}
-);
-
-return (await readResponse(response)) as Order;
-
-};
-
-const updateSelected = async (id: string) => {
-const updated = await loadOrderDetail(id);
-
-setSelected(updated);
-
-setOrders((current) =>
-  current.map((item) =>
-    item.id === id ? updated : item
-  )
-);
-
-};
-
-const changeStatus = async () => {
-if (!selected || !newStatus) return;
-
-if (newStatus === selected.status) {
-  setNotice("وضعیت سفارش تغییری نکرده است.");
-  return;
-}
-
-setSaving(true);
-setError("");
-setNotice("");
-
-try {
-  const token = csrfToken();
-
-  const response = await fetch(
-    `${ORDERS_URL}${selected.id}/change_status/`,
-    {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...(token
-          ? { "X-CSRFToken": token }
-          : {}),
-      },
-      body: JSON.stringify({
-        status: newStatus,
-        description: statusDescription.trim(),
-      }),
+      setSelected(detail);
+      setTrackingCode(detail.tracking_code || "");
+      await loadOrders();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "به‌روزرسانی سفارش ناموفق بود."
+      );
     }
-  );
+  }
 
-  const updated = (await readResponse(response)) as Order;
+  async function changeStatus() {
+    if (!selected || !statusTarget || actionLoading) return;
 
-  setSelected(updated);
+    setActionLoading(true);
+    setError("");
+    setSuccess("");
 
-  setOrders((current) =>
-    current.map((item) =>
-      item.id === updated.id ? updated : item
-    )
-  );
+    try {
+      const updated = await postAction(
+        `${ENDPOINTS.orders}${encodeURIComponent(selected.id)}/change_status/`,
+        {
+          status: statusTarget,
+          description: statusDescription.trim(),
+        }
+      );
 
-  setStatusDescription("");
-  setNotice("وضعیت سفارش با موفقیت ثبت شد.");
-} catch (err: any) {
-  setError(
-    err?.message || "تغییر وضعیت سفارش انجام نشد."
-  );
-} finally {
-  setSaving(false);
-}
-
-};
-
-const saveTracking = async () => {
-if (!selected) return;
-
-const code = trackingCode.trim();
-
-if (!code) {
-  setTrackingError("کد رهگیری را وارد کنید.");
-  return;
-}
-
-if (code.length > 100) {
-  setTrackingError(
-    "کد رهگیری نباید بیشتر از ۱۰۰ نویسه باشد."
-  );
-  return;
-}
-
-if (
-  !["processing", "shipped"].includes(selected.status)
-) {
-  setTrackingError(
-    "ثبت کد رهگیری فقط برای سفارش در حال آماده‌سازی یا ارسال‌شده مجاز است."
-  );
-  return;
-}
-
-setSaving(true);
-setTrackingError("");
-setError("");
-setNotice("");
-
-try {
-  const token = csrfToken();
-
-  const response = await fetch(
-    `${ORDERS_URL}${selected.id}/set_tracking/`,
-    {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...(token
-          ? { "X-CSRFToken": token }
-          : {}),
-      },
-      body: JSON.stringify({
-        tracking_code: code,
-      }),
+      setSelected(updated);
+      setStatusTarget("");
+      setStatusDescription("");
+      setSuccess("وضعیت سفارش با موفقیت به‌روزرسانی شد.");
+      await loadOrders();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "تغییر وضعیت سفارش ناموفق بود."
+      );
+    } finally {
+      setActionLoading(false);
     }
-  );
+  }
 
-  const updated = (await readResponse(response)) as Order;
+  async function saveTracking() {
+    if (!selected || actionLoading) return;
 
-  setSelected(updated);
+    if (!trackingCode.trim()) {
+      setError("کد رهگیری را وارد کن.");
+      return;
+    }
 
-  setOrders((current) =>
-    current.map((item) =>
-      item.id === updated.id ? updated : item
-    )
-  );
+    setActionLoading(true);
+    setError("");
+    setSuccess("");
 
-  setNotice("کد رهگیری با موفقیت ثبت شد.");
-} catch (err: any) {
-  setTrackingError(
-    err?.message || "ثبت کد رهگیری انجام نشد."
-  );
-} finally {
-  setSaving(false);
-}
+    try {
+      const updated = await postAction(
+        `${ENDPOINTS.orders}${encodeURIComponent(selected.id)}/set_tracking/`,
+        {
+          tracking_code: trackingCode.trim(),
+        }
+      );
 
-};
+      setSelected(updated);
+      setSuccess("کد رهگیری ثبت شد.");
+      await loadOrders();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "ثبت کد رهگیری ناموفق بود."
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  }
 
-const summary = useMemo(() => {
-return {
-total: count,
-visible: orders.length,
-pending: orders.filter(
-(item) => item.status === "pending"
-).length,
-paid: orders.filter(
-(item) => item.payment_status === "paid"
-).length,
-};
-}, [orders, count]);
+  async function copyText(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setSuccess("متن کپی شد.");
+    } catch {
+      setError("کپی خودکار انجام نشد.");
+    }
+  }
 
-const closeModal = () => {
-setSelected(null);
-setNotice("");
-setTrackingError("");
-};
+  function closeDetails() {
+    if (actionLoading) return;
+    setSelected(null);
+    setError("");
+    setSuccess("");
+  }
 
-return (
-<main
-dir="rtl"
-className="min-h-screen bg-[#09090b] p-4 text-[#f5f1ee] md:p-7"
->
-<div className="mx-auto max-w-[1500px] space-y-6">
-<header className="flex flex-col justify-between gap-4 border-b border-white/10 pb-6 md:flex-row md:items-center">
-<div>
-<div className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-[0.2em] text-[#c99a86]">
-<ClipboardList size={16} />
-JALALI COSMETICS / MANAGEMENT
-</div>
+  return (
+    <main
+      dir="rtl"
+      className="min-h-screen bg-[#0b0b0d] p-4 text-white sm:p-6"
+    >
+      <div className="mx-auto max-w-[1500px]">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-6">
+          <div>
+            <p className="text-[10px] tracking-[3px] text-[#c99a86]">
+              JALALI COSMETICS · ORDER CENTER
+            </p>
+            <h1 className="mt-2 text-2xl font-black sm:text-3xl">
+              مدیریت سفارش‌ها
+            </h1>
+            <p className="mt-2 text-xs text-white/40">
+              مشاهده، پیگیری و مدیریت مراحل سفارش مشتریان
+            </p>
+          </div>
 
-        <h1 className="text-2xl font-black md:text-3xl">
-          مدیریت سفارش‌ها
-        </h1>
+          <button
+            type="button"
+            onClick={loadOrders}
+            disabled={loading}
+            className="flex items-center gap-2 rounded-xl border border-[#c99a86]/30 px-4 py-3 text-xs text-[#e4bd8c] disabled:opacity-50"
+          >
+            <RefreshCw
+              size={15}
+              className={loading ? "animate-spin" : ""}
+            />
+            بروزرسانی
+          </button>
+        </header>
 
-        <p className="mt-2 text-sm text-white/45">
-          بررسی سفارش‌ها، پیگیری وضعیت پرداخت و مدیریت ارسال مشتریان
-        </p>
-      </div>
-
-      <button
-        onClick={refresh}
-        disabled={loading}
-        className="flex items-center justify-center gap-2 rounded-xl border border-[#c99a86]/30 bg-[#c99a86]/10 px-5 py-3 text-sm font-bold text-[#e4b9a7] transition hover:bg-[#c99a86]/20 disabled:opacity-50"
-      >
-        <RefreshCw
-          size={17}
-          className={loading ? "animate-spin" : ""}
-        />
-        به‌روزرسانی اطلاعات
-      </button>
-    </header>
-
-    {error && (
-      <div className="flex items-start gap-3 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-4 text-sm text-rose-200">
-        <AlertTriangle
-          className="mt-0.5 shrink-0"
-          size={19}
-        />
-
-        <div className="min-w-0 flex-1">{error}</div>
-
-        <button
-          onClick={() => setError("")}
-          aria-label="بستن"
-        >
-          <X size={17} />
-        </button>
-      </div>
-    )}
-
-    <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div className="rounded-2xl border border-white/10 bg-[#151518] p-4">
-        <div className="flex items-center justify-between text-white/45">
-          <span className="text-xs">
-            کل سفارش‌های فهرست
-          </span>
-          <Package size={18} />
-        </div>
-
-        <div className="mt-3 text-2xl font-black tabular-nums">
-          {money(summary.total)}
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-amber-500/20 bg-[#151518] p-4">
-        <div className="flex items-center justify-between text-amber-300/70">
-          <span className="text-xs">
-            در انتظار بررسی
-          </span>
-          <Clock3 size={18} />
-        </div>
-
-        <div className="mt-3 text-2xl font-black tabular-nums">
-          {money(summary.pending)}
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-emerald-500/20 bg-[#151518] p-4">
-        <div className="flex items-center justify-between text-emerald-300/70">
-          <span className="text-xs">
-            پرداخت‌شده در این صفحه
-          </span>
-          <CreditCard size={18} />
-        </div>
-
-        <div className="mt-3 text-2xl font-black tabular-nums">
-          {money(summary.paid)}
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-white/10 bg-[#151518] p-4">
-        <div className="flex items-center justify-between text-white/45">
-          <span className="text-xs">نمایش فعلی</span>
-          <Filter size={18} />
-        </div>
-
-        <div className="mt-3 text-2xl font-black tabular-nums">
-          {money(summary.visible)}
-        </div>
-      </div>
-    </section>
-
-    <section className="rounded-2xl border border-white/10 bg-[#151518] p-4">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <div className="relative">
-          <Search
-            size={18}
-            className="absolute right-4 top-1/2 -translate-y-1/2 text-white/35"
-          />
-
-          <input
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
-            placeholder="جست‌وجو: شماره سفارش، نام، تلفن یا کد رهگیری"
-            className="w-full rounded-xl border border-white/10 bg-black/30 py-3 pr-11 pl-4 text-sm outline-none transition placeholder:text-white/25 focus:border-[#c99a86]/60"
-          />
-        </div>
-
-        <select
-          value={statusFilter}
-          onChange={(event) => {
-            setStatusFilter(event.target.value);
-            setPage(1);
-          }}
-          className="rounded-xl border border-white/10 bg-[#101013] px-4 py-3 text-sm outline-none focus:border-[#c99a86]/60"
-        >
-          <option value="">
-            همه وضعیت‌های سفارش
-          </option>
-
-          {ORDER_STATUSES.map((item) => (
-            <option
-              key={item.value}
-              value={item.value}
+        {error && (
+          <div className="mb-4 flex items-start gap-3 rounded-xl border border-red-400/20 bg-red-400/10 p-4 text-sm text-red-200">
+            <AlertCircle size={18} className="mt-0.5 shrink-0" />
+            <p className="flex-1 leading-7">{error}</p>
+            <button
+              type="button"
+              onClick={() => setError("")}
+              aria-label="بستن پیام"
             >
-              {item.label}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={paymentFilter}
-          onChange={(event) => {
-            setPaymentFilter(event.target.value);
-            setPage(1);
-          }}
-          className="rounded-xl border border-white/10 bg-[#101013] px-4 py-3 text-sm outline-none focus:border-[#c99a86]/60"
-        >
-          <option value="">
-            همه وضعیت‌های پرداخت
-          </option>
-
-          {PAYMENT_STATUSES.map((item) => (
-            <option
-              key={item.value}
-              value={item.value}
-            >
-              {item.label}
-            </option>
-          ))}
-        </select>
-      </div>
-    </section>
-
-    <section className="overflow-hidden rounded-2xl border border-white/10 bg-[#151518]">
-      <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-        <div>
-          <h2 className="font-bold">
-            فهرست سفارش‌ها
-          </h2>
-
-          <p className="mt-1 text-xs text-white/35">
-            اطلاعات از سامانه سفارش‌ها دریافت می‌شود
-          </p>
-        </div>
-
-        {loading && (
-          <LoaderCircle
-            className="animate-spin text-[#c99a86]"
-            size={20}
-          />
+              <X size={17} />
+            </button>
+          </div>
         )}
-      </div>
 
-      {loading ? (
-        <div className="flex min-h-56 flex-col items-center justify-center gap-3 text-sm text-white/45">
-          <LoaderCircle
-            className="animate-spin text-[#c99a86]"
-            size={30}
+        {success && (
+          <div className="mb-4 flex items-center gap-3 rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-4 text-sm text-emerald-200">
+            <CheckCircle2 size={18} />
+            <p className="flex-1">{success}</p>
+            <button
+              type="button"
+              onClick={() => setSuccess("")}
+              aria-label="بستن پیام"
+            >
+              <X size={17} />
+            </button>
+          </div>
+        )}
+
+        <section className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard
+            label="در انتظار بررسی"
+            value={stats.pending}
+            icon={<Clock3 size={19} />}
           />
-          در حال دریافت سفارش‌ها...
-        </div>
-      ) : orders.length === 0 ? (
-        <div className="flex min-h-56 flex-col items-center justify-center gap-3 px-5 text-center">
-          <Package
-            size={35}
-            className="text-white/20"
+          <StatCard
+            label="در حال آماده‌سازی"
+            value={stats.processing}
+            icon={<Package size={19} />}
           />
+          <StatCard
+            label="ارسال شده"
+            value={stats.shipped}
+            icon={<Truck size={19} />}
+          />
+          <StatCard
+            label="تحویل شده"
+            value={stats.delivered}
+            icon={<CheckCircle2 size={19} />}
+          />
+        </section>
 
-          <p className="font-bold text-white/70">
-            سفارشی پیدا نشد
-          </p>
+        <section className="rounded-2xl border border-white/10 bg-[#141311]">
+          <div className="flex flex-col gap-3 border-b border-white/10 p-4 lg:flex-row">
+            <div className="relative min-w-0 flex-1">
+              <Search
+                size={17}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30"
+              />
+              <input
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="جست‌وجو با شماره سفارش، نام، تلفن یا کد رهگیری..."
+                className="w-full rounded-xl border border-white/10 bg-black/25 py-3 pr-10 pl-3 text-sm outline-none focus:border-[#c99a86]/50"
+              />
+            </div>
 
-          <p className="text-xs text-white/35">
-            فیلترها را تغییر دهید یا دوباره اطلاعات را به‌روزرسانی کنید.
-          </p>
-        </div>
-      ) : (
-        <>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[950px] text-right text-sm">
-              <thead className="bg-black/20 text-xs text-white/40">
+            <select
+              value={status}
+              onChange={(event) => {
+                setStatus(event.target.value);
+                setPage(1);
+              }}
+              className="rounded-xl border border-white/10 bg-[#1a1917] px-3 py-3 text-xs outline-none"
+            >
+              <option value="">همه وضعیت‌های سفارش</option>
+              {Object.entries(STATUS_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>{label}</option>
+              ))}
+            </select>
+
+            <select
+              value={paymentStatus}
+              onChange={(event) => {
+                setPaymentStatus(event.target.value);
+                setPage(1);
+              }}
+              className="rounded-xl border border-white/10 bg-[#1a1917] px-3 py-3 text-xs outline-none"
+            >
+              <option value="">همه وضعیت‌های پرداخت</option>
+              {Object.entries(PAYMENT_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>{label}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[850px] text-right">
+              <thead className="bg-black/20 text-[11px] text-white/45">
                 <tr>
-                  <th className="px-5 py-4 font-medium">
-                    شماره سفارش
-                  </th>
-                  <th className="px-5 py-4 font-medium">
-                    مشتری
-                  </th>
-                  <th className="px-5 py-4 font-medium">
-                    مبلغ کل
-                  </th>
-                  <th className="px-5 py-4 font-medium">
-                    وضعیت سفارش
-                  </th>
-                  <th className="px-5 py-4 font-medium">
-                    پرداخت
-                  </th>
-                  <th className="px-5 py-4 font-medium">
-                    تاریخ ثبت
-                  </th>
-                  <th className="px-5 py-4 font-medium">
-                    جزئیات
-                  </th>
+                  <th className="p-4">شماره سفارش</th>
+                  <th className="p-4">مشتری</th>
+                  <th className="p-4">مبلغ نهایی</th>
+                  <th className="p-4">وضعیت سفارش</th>
+                  <th className="p-4">پرداخت</th>
+                  <th className="p-4">تاریخ ثبت</th>
+                  <th className="p-4">جزئیات</th>
                 </tr>
               </thead>
 
               <tbody className="divide-y divide-white/5">
-                {orders.map((order) => (
-                  <tr
-                    key={order.id}
-                    className="transition hover:bg-white/[0.025]"
-                  >
-                    <td className="px-5 py-4 font-bold text-[#e3b7a5]">
-                      {order.order_number}
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <div className="font-semibold">
-                        {order.customer_name}
-                      </div>
-
-                      <div
-                        className="mt-1 text-xs text-white/40"
-                        dir="ltr"
-                      >
-                        {order.customer_phone}
-                      </div>
-                    </td>
-
-                    <td className="px-5 py-4 font-bold tabular-nums">
-                      {money(order.total_amount)}
-                      <span className="mr-1 text-xs font-normal text-white/40">
-                        تومان
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <span
-                        className={`inline-flex rounded-lg border px-2.5 py-1 text-xs ${statusStyle(order.status)}`}
-                      >
-                        {statusLabel(order.status)}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <span
-                        className={`inline-flex rounded-lg border px-2.5 py-1 text-xs ${paymentStyle(order.payment_status)}`}
-                      >
-                        {paymentLabel(order.payment_status)}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-4 text-xs text-white/50">
-                      {dateText(order.created_at)}
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <button
-                        onClick={() => openOrder(order)}
-                        className="flex items-center gap-2 rounded-lg border border-[#c99a86]/25 px-3 py-2 text-xs text-[#e4b9a7] hover:bg-[#c99a86]/10"
-                      >
-                        <Eye size={15} />
-                        مشاهده
-                      </button>
+                {loading ? (
+                  <tr>
+                    <td colSpan={7} className="p-12 text-center text-sm text-white/45">
+                      <LoaderCircle className="mx-auto mb-3 animate-spin text-[#c99a86]" />
+                      در حال دریافت سفارش‌ها...
                     </td>
                   </tr>
-                ))}
+                ) : orders.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-12 text-center text-sm text-white/40">
+                      <ShoppingBag size={28} className="mx-auto mb-3 opacity-40" />
+                      سفارشی برای نمایش پیدا نشد.
+                    </td>
+                  </tr>
+                ) : (
+                  orders.map((order) => (
+                    <tr key={order.id} className="text-xs hover:bg-white/[0.025]">
+                      <td className="p-4 font-bold text-[#e4bd8c]" dir="ltr">
+                        {order.order_number}
+                      </td>
+                      <td className="p-4">
+                        <p className="font-bold">{order.customer_name}</p>
+                        <p className="mt-1 text-[10px] text-white/40" dir="ltr">
+                          {order.customer_phone}
+                        </p>
+                      </td>
+                      <td className="p-4 whitespace-nowrap">
+                        {money(order.total_amount)}
+                      </td>
+                      <td className="p-4">
+                        <StatusBadge value={order.status} />
+                      </td>
+                      <td className="p-4">
+                        <PaymentBadge value={order.payment_status} />
+                      </td>
+                      <td className="p-4 whitespace-nowrap text-white/50">
+                        {date(order.created_at)}
+                      </td>
+                      <td className="p-4">
+                        <button
+                          type="button"
+                          onClick={() => openDetails(order)}
+                          className="inline-flex items-center gap-2 rounded-lg border border-[#c99a86]/30 px-3 py-2 text-[#e4bd8c]"
+                        >
+                          <Eye size={14} />
+                          مشاهده
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
 
-          <div className="divide-y divide-white/5 md:hidden">
-            {orders.map((order) => (
-              <article
-                key={order.id}
-                className="space-y-3 p-4"
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 p-4">
+            <p className="text-xs text-white/40">
+              تعداد کل سفارش‌ها: {number(count)}
+            </p>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!hasPrevious || loading}
+                onClick={() => setPage((value) => Math.max(1, value - 1))}
+                className="flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-xs disabled:opacity-30"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="font-bold text-[#e3b7a5]">
-                      {order.order_number}
-                    </div>
+                <ChevronRight size={15} />
+                قبلی
+              </button>
 
-                    <div className="mt-1 text-xs text-white/40">
-                      {dateText(order.created_at)}
-                    </div>
-                  </div>
+              <span className="px-2 text-xs text-white/50">
+                صفحه {number(page)}
+              </span>
 
-                  <span
-                    className={`rounded-lg border px-2 py-1 text-[11px] ${statusStyle(order.status)}`}
-                  >
-                    {statusLabel(order.status)}
-                  </span>
+              <button
+                type="button"
+                disabled={!hasNext || loading}
+                onClick={() => setPage((value) => value + 1)}
+                className="flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-xs disabled:opacity-30"
+              >
+                بعدی
+                <ChevronLeft size={15} />
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {selected && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/80 p-3 backdrop-blur-sm sm:p-6">
+          <div className="my-auto w-full max-w-5xl overflow-hidden rounded-3xl border border-[#c99a86]/25 bg-[#111012] shadow-2xl">
+            <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#151414] p-5">
+              <div>
+                <p className="text-[10px] text-[#c99a86]">ORDER DETAILS</p>
+                <h2 className="mt-1 text-lg font-black" dir="ltr">
+                  {selected.order_number}
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={refreshSelected}
+                  disabled={detailLoading || actionLoading}
+                  className="rounded-xl border border-white/10 p-3 text-white/60"
+                  title="بروزرسانی جزئیات"
+                >
+                  <RefreshCw size={17} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={closeDetails}
+                  disabled={actionLoading}
+                  className="rounded-xl border border-white/10 p-3 text-white/60"
+                  aria-label="بستن جزئیات"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </header>
+
+            <div className="max-h-[82vh] space-y-5 overflow-y-auto p-4 sm:p-6">
+              {detailLoading ? (
+                <div className="p-12 text-center text-white/50">
+                  <LoaderCircle className="mx-auto mb-3 animate-spin text-[#c99a86]" />
+                  در حال دریافت جزئیات سفارش...
                 </div>
-
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <div>
-                    <div className="font-semibold">
-                      {order.customer_name}
-                    </div>
-
-                    <div
-                      className="mt-1 text-xs text-white/40"
-                      dir="ltr"
-                    >
-                      {order.customer_phone}
-                    </div>
-                  </div>
-
-                  <div className="text-left font-bold">
-                    {money(order.total_amount)}
-                    <span className="mr-1 text-xs text-white/40">
-                      تومان
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <StatusBadge value={selected.status} />
+                    <PaymentBadge value={selected.payment_status} />
+                    <span className="text-xs text-white/35">
+                      ثبت: {date(selected.created_at)}
                     </span>
                   </div>
-                </div>
 
-                <div className="flex items-center justify-between">
-                  <span
-                    className={`rounded-lg border px-2 py-1 text-xs ${paymentStyle(order.payment_status)}`}
-                  >
-                    {paymentLabel(order.payment_status)}
-                  </span>
-
-                  <button
-                    onClick={() => openOrder(order)}
-                    className="flex items-center gap-2 rounded-lg border border-[#c99a86]/25 px-3 py-2 text-xs text-[#e4b9a7]"
-                  >
-                    <Eye size={15} />
-                    جزئیات سفارش
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </>
-      )}
-
-      <div className="flex items-center justify-between border-t border-white/10 px-4 py-4">
-        <button
-          disabled={!hasPrevious || loading}
-          onClick={() =>
-            setPage((value) => Math.max(1, value - 1))
-          }
-          className="flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-xs disabled:opacity-30"
-        >
-          <ChevronRight size={16} />
-          صفحه قبل
-        </button>
-
-        <span className="text-xs text-white/40">
-          صفحه {money(page)} · {money(count)} سفارش
-        </span>
-
-        <button
-          disabled={!hasNext || loading}
-          onClick={() => setPage((value) => value + 1)}
-          className="flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-xs disabled:opacity-30"
-        >
-          صفحه بعد
-          <ChevronLeft size={16} />
-        </button>
-      </div>
-    </section>
-  </div>
-
-  {selected && (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm md:p-7"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          closeModal();
-        }
-      }}
-    >
-      <section className="my-auto w-full max-w-5xl overflow-hidden rounded-3xl border border-white/10 bg-[#121215] shadow-2xl">
-        <header className="sticky top-0 z-10 flex items-center justify-between border-b border-white/10 bg-[#17171a] px-5 py-4">
-          <div>
-            <div className="text-xs text-[#c99a86]">
-              ORDER DETAILS
-            </div>
-
-            <h2 className="mt-1 text-lg font-black">
-              سفارش {selected.order_number}
-            </h2>
-          </div>
-
-          <button
-            onClick={closeModal}
-            className="rounded-xl border border-white/10 p-2 text-white/60 hover:bg-white/5"
-            aria-label="بستن جزئیات"
-          >
-            <X size={20} />
-          </button>
-        </header>
-
-        <div className="max-h-[calc(100vh-110px)] space-y-5 overflow-y-auto p-4 md:p-6">
-          {notice && (
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-200">
-              <CheckCircle2 size={18} />
-              {notice}
-            </div>
-          )}
-
-          {error && (
-            <div className="flex items-center gap-2 rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-sm text-rose-200">
-              <AlertTriangle size={18} />
-              {error}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
-              <div className="text-xs text-white/40">
-                وضعیت سفارش
-              </div>
-
-              <div className="mt-2">
-                <span
-                  className={`rounded-lg border px-2 py-1 text-xs ${statusStyle(selected.status)}`}
-                >
-                  {statusLabel(selected.status)}
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
-              <div className="text-xs text-white/40">
-                وضعیت پرداخت
-              </div>
-
-              <div className="mt-2">
-                <span
-                  className={`rounded-lg border px-2 py-1 text-xs ${paymentStyle(selected.payment_status)}`}
-                >
-                  {paymentLabel(selected.payment_status)}
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
-              <div className="text-xs text-white/40">
-                مبلغ نهایی
-              </div>
-
-              <div className="mt-2 font-black">
-                {money(selected.total_amount)} تومان
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
-              <div className="text-xs text-white/40">
-                زمان ثبت
-              </div>
-
-              <div className="mt-2 text-sm">
-                {dateText(selected.created_at)}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl border border-white/10 p-4">
-              <h3 className="mb-4 flex items-center gap-2 font-bold">
-                <User
-                  size={17}
-                  className="text-[#c99a86]"
-                />
-                اطلاعات مشتری
-              </h3>
-
-              <div className="space-y-3 text-sm">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-white/40">نام</span>
-                  <span>{selected.customer_name}</span>
-                </div>
-
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-white/40">تلفن</span>
-                  <span dir="ltr">
-                    {selected.customer_phone}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-white/40">ایمیل</span>
-                  <span className="break-all">
-                    {selected.customer_email || "—"}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 p-4">
-              <h3 className="mb-4 flex items-center gap-2 font-bold">
-                <MapPin
-                  size={17}
-                  className="text-[#c99a86]"
-                />
-                نشانی ارسال
-              </h3>
-
-              <div className="space-y-2 text-sm text-white/75">
-                <p>
-                  {selected.province}، {selected.city}
-                </p>
-
-                <p className="leading-7">
-                  {selected.shipping_address}
-                </p>
-
-                <p className="text-xs text-white/40">
-                  کد پستی: {selected.postal_code || "—"}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-white/10 p-4">
-            <h3 className="mb-4 flex items-center gap-2 font-bold">
-              <Package
-                size={17}
-                className="text-[#c99a86]"
-              />
-              اقلام سفارش
-            </h3>
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[500px] text-right text-sm">
-                <thead className="text-xs text-white/40">
-                  <tr>
-                    <th className="pb-3">محصول</th>
-                    <th className="pb-3">شناسه</th>
-                    <th className="pb-3">تعداد</th>
-                    <th className="pb-3">قیمت واحد</th>
-                    <th className="pb-3">جمع</th>
-                  </tr>
-                </thead>
-
-                <tbody className="divide-y divide-white/5">
-                  {(selected.items || []).map((item) => (
-                    <tr key={item.id}>
-                      <td className="py-3 font-semibold">
-                        {item.product_name}
-                      </td>
-
-                      <td className="py-3 text-xs text-white/40">
-                        {item.product_sku || "—"}
-                      </td>
-
-                      <td className="py-3">
-                        {money(item.quantity)}
-                      </td>
-
-                      <td className="py-3">
-                        {money(item.unit_price)}
-                      </td>
-
-                      <td className="py-3 font-bold">
-                        {money(item.line_total)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="mt-4 space-y-2 border-t border-white/10 pt-4 text-sm">
-              <div className="flex justify-between text-white/55">
-                <span>جمع محصولات</span>
-                <span>{money(selected.subtotal)} تومان</span>
-              </div>
-
-              <div className="flex justify-between text-white/55">
-                <span>تخفیف</span>
-                <span>
-                  {money(selected.discount_amount)} تومان
-                </span>
-              </div>
-
-              <div className="flex justify-between text-white/55">
-                <span>هزینه ارسال</span>
-                <span>
-                  {money(selected.shipping_amount)} تومان
-                </span>
-              </div>
-
-              <div className="flex justify-between text-white/55">
-                <span>مالیات</span>
-                <span>{money(selected.tax_amount)} تومان</span>
-              </div>
-
-              <div className="flex justify-between border-t border-white/10 pt-3 text-base font-black">
-                <span>مبلغ نهایی</span>
-                <span className="text-[#e3b7a5]">
-                  {money(selected.total_amount)} تومان
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {selected.customer_note && (
-            <div className="rounded-2xl border border-white/10 p-4">
-              <h3 className="mb-2 flex items-center gap-2 font-bold">
-                <FileText
-                  size={17}
-                  className="text-[#c99a86]"
-                />
-                توضیحات مشتری
-              </h3>
-
-              <p className="whitespace-pre-wrap text-sm leading-7 text-white/65">
-                {selected.customer_note}
-              </p>
-            </div>
-          )}
-
-          <div className="rounded-2xl border border-[#c99a86]/20 bg-[#c99a86]/[0.04] p-4">
-            <h3 className="mb-4 flex items-center gap-2 font-bold">
-              <ClipboardList
-                size={17}
-                className="text-[#c99a86]"
-              />
-              تغییر وضعیت سفارش
-            </h3>
-
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_auto]">
-              <select
-                value={newStatus}
-                onChange={(event) =>
-                  setNewStatus(event.target.value)
-                }
-                className="rounded-xl border border-white/10 bg-[#101013] px-3 py-3 text-sm outline-none focus:border-[#c99a86]/60"
-              >
-                {ORDER_STATUSES.map((item) => (
-                  <option
-                    key={item.value}
-                    value={item.value}
-                  >
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-
-              <input
-                value={statusDescription}
-                onChange={(event) =>
-                  setStatusDescription(event.target.value)
-                }
-                maxLength={2000}
-                placeholder="توضیحات تغییر وضعیت (اختیاری)"
-                className="min-w-0 rounded-xl border border-white/10 bg-[#101013] px-3 py-3 text-sm outline-none placeholder:text-white/25 focus:border-[#c99a86]/60"
-              />
-
-              <button
-                onClick={changeStatus}
-                disabled={
-                  saving || newStatus === selected.status
-                }
-                className="flex items-center justify-center gap-2 rounded-xl bg-[#c99a86] px-4 py-3 text-sm font-black text-[#17110e] disabled:opacity-40"
-              >
-                {saving ? (
-                  <LoaderCircle
-                    size={17}
-                    className="animate-spin"
-                  />
-                ) : (
-                  <Save size={17} />
-                )}
-                ثبت وضعیت
-              </button>
-            </div>
-
-            <p className="mt-3 text-xs leading-6 text-white/35">
-              تغییر وضعیت از سرویس سفارش‌ها انجام می‌شود و در تاریخچه سفارش ثبت خواهد شد.
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-white/10 p-4">
-            <h3 className="mb-4 flex items-center gap-2 font-bold">
-              <Truck
-                size={17}
-                className="text-[#c99a86]"
-              />
-              کد رهگیری مرسوله
-            </h3>
-
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <input
-                value={trackingCode}
-                onChange={(event) => {
-                  setTrackingCode(event.target.value);
-                  setTrackingError("");
-                }}
-                maxLength={100}
-                disabled={
-                  !["processing", "shipped"].includes(
-                    selected.status
-                  )
-                }
-                placeholder="کد رهگیری مرسوله را وارد کنید"
-                className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/25 px-4 py-3 text-sm outline-none placeholder:text-white/25 focus:border-[#c99a86]/60 disabled:opacity-40"
-                dir="ltr"
-              />
-
-              <button
-                onClick={saveTracking}
-                disabled={
-                  saving ||
-                  !["processing", "shipped"].includes(
-                    selected.status
-                  )
-                }
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#c99a86]/30 bg-[#c99a86]/10 px-5 py-3 text-sm font-bold text-[#e4b9a7] disabled:opacity-40"
-              >
-                {saving ? (
-                  <LoaderCircle
-                    size={17}
-                    className="animate-spin"
-                  />
-                ) : (
-                  <Truck size={17} />
-                )}
-                ثبت کد رهگیری
-              </button>
-            </div>
-
-            {trackingError && (
-              <p className="mt-3 text-xs text-rose-300">
-                {trackingError}
-              </p>
-            )}
-
-            {selected.tracking_code && (
-              <p className="mt-3 text-xs text-emerald-300">
-                کد ثبت‌شده:{" "}
-                <span dir="ltr">
-                  {selected.tracking_code}
-                </span>
-              </p>
-            )}
-
-            <p className="mt-3 text-xs leading-6 text-white/35">
-              ثبت کد رهگیری فقط برای سفارش‌های در حال آماده‌سازی یا ارسال‌شده مجاز است. با ثبت کد برای سفارش در حال آماده‌سازی، وضعیت آن نیز به ارسال‌شده تغییر می‌کند.
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-white/10 p-4">
-            <h3 className="mb-4 flex items-center gap-2 font-bold">
-              <Clock3
-                size={17}
-                className="text-[#c99a86]"
-              />
-              تاریخچه وضعیت سفارش
-            </h3>
-
-            {!selected.status_history?.length ? (
-              <p className="text-sm text-white/35">
-                تاریخچه‌ای برای این سفارش ثبت نشده است.
-              </p>
-            ) : (
-              <div className="space-y-4">
-                {selected.status_history.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="relative border-r border-[#c99a86]/30 pr-4"
-                  >
-                    <div className="absolute -right-[5px] top-1 h-2.5 w-2.5 rounded-full bg-[#c99a86]" />
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-bold">
-                        {statusLabel(entry.new_status)}
-                      </span>
-
-                      <span className="text-[11px] text-white/35">
-                        {dateText(entry.created_at)}
-                      </span>
-                    </div>
-
-                    {entry.description && (
-                      <p className="mt-2 text-xs leading-6 text-white/55">
-                        {entry.description}
-                      </p>
-                    )}
-
-                    {entry.changed_by_name && (
-                      <p className="mt-1 text-[11px] text-white/30">
-                        ثبت‌کننده: {entry.changed_by_name}
-                      </p>
-                    )}
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <Info label="نام مشتری" value={selected.customer_name} />
+                    <Info label="شماره تماس" value={selected.customer_phone} />
+                    <Info label="ایمیل" value={selected.customer_email} />
+                    <Info label="کد پستی" value={selected.postal_code} />
+                    <Info label="استان" value={selected.province} />
+                    <Info label="شهر" value={selected.city} />
+                    <Info label="تاریخ ثبت سفارش" value={date(selected.placed_at)} />
+                    <Info label="کد رهگیری" value={selected.tracking_code} />
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-            <div className="text-xs text-white/35">
-              آخرین به‌روزرسانی:{" "}
-              {dateText(selected.updated_at)}
+                  <Panel title="نشانی ارسال">
+                    <p className="text-sm leading-8 text-white/70">
+                      {selected.shipping_address || "نشانی ثبت نشده است."}
+                    </p>
+                  </Panel>
+
+                  <Panel title="اقلام سفارش">
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[600px] text-right text-xs">
+                        <thead className="text-white/40">
+                          <tr>
+                            <th className="p-3">محصول</th>
+                            <th className="p-3">کد کالا</th>
+                            <th className="p-3">تعداد</th>
+                            <th className="p-3">قیمت واحد</th>
+                            <th className="p-3">تخفیف</th>
+                            <th className="p-3">جمع</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5">
+                          {(selected.items || []).map((item) => (
+                            <tr key={item.id}>
+                              <td className="p-3">{item.product_name}</td>
+                              <td className="p-3 text-white/45" dir="ltr">
+                                {item.product_sku}
+                              </td>
+                              <td className="p-3">{number(item.quantity)}</td>
+                              <td className="p-3 whitespace-nowrap">
+                                {money(item.unit_price)}
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                {money(item.discount_amount)}
+                              </td>
+                              <td className="p-3 whitespace-nowrap text-[#e4bd8c]">
+                                {money(item.line_total)}
+                              </td>
+                            </tr>
+                          ))}
+
+                          {!selected.items?.length && (
+                            <tr>
+                              <td colSpan={6} className="p-5 text-center text-white/40">
+                                اطلاعات اقلام سفارش موجود نیست.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Panel>
+
+                  <Panel title="خلاصه مالی سفارش">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                      <Info label="جمع کالاها" value={money(selected.subtotal)} />
+                      <Info label="تخفیف" value={money(selected.discount_amount)} />
+                      <Info label="هزینه ارسال" value={money(selected.shipping_amount)} />
+                      <Info label="مالیات" value={money(selected.tax_amount)} />
+                      <Info label="مبلغ نهایی" value={money(selected.total_amount)} />
+                    </div>
+                  </Panel>
+
+                  {selected.customer_note && (
+                    <Panel title="یادداشت مشتری">
+                      <p className="whitespace-pre-wrap text-sm leading-7 text-white/65">
+                        {selected.customer_note}
+                      </p>
+                    </Panel>
+                  )}
+
+                  <Panel title="تاریخچه تغییر وضعیت">
+                    <div className="space-y-3">
+                      {(selected.status_history || []).map((item) => (
+                        <div
+                          key={item.id}
+                          className="rounded-xl border border-white/10 bg-black/20 p-4"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Activity size={15} className="text-[#c99a86]" />
+                              <span className="text-xs">
+                                {STATUS_LABELS[item.old_status] || "شروع"}
+                                {" ← "}
+                                {STATUS_LABELS[item.new_status] || item.new_status}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-white/35">
+                              {date(item.created_at)}
+                            </span>
+                          </div>
+
+                          {item.description && (
+                            <p className="mt-3 text-xs leading-6 text-white/55">
+                              {item.description}
+                            </p>
+                          )}
+
+                          {item.changed_by_name && (
+                            <p className="mt-2 text-[10px] text-white/35">
+                              ثبت توسط: {item.changed_by_name}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+
+                      {!selected.status_history?.length && (
+                        <p className="text-xs text-white/40">
+                          تاریخچه‌ای ثبت نشده است.
+                        </p>
+                      )}
+                    </div>
+                  </Panel>
+
+                  <Panel title="مدیریت وضعیت سفارش">
+                    <div className="space-y-3">
+                      <p className="text-xs leading-6 text-white/45">
+                        فقط انتقال‌های مجاز تعریف‌شده در بک‌اند نمایش داده می‌شوند.
+                      </p>
+
+                      <select
+                        value={statusTarget}
+                        onChange={(event) => setStatusTarget(event.target.value)}
+                        className="w-full rounded-xl border border-white/10 bg-[#1b1917] p-3 text-sm outline-none"
+                      >
+                        <option value="">انتخاب وضعیت بعدی</option>
+                        {(NEXT_STATUSES[selected.status] || []).map((value) => (
+                          <option key={value} value={value}>
+                            {STATUS_LABELS[value]}
+                          </option>
+                        ))}
+                      </select>
+
+                      <textarea
+                        value={statusDescription}
+                        onChange={(event) => setStatusDescription(event.target.value)}
+                        maxLength={2000}
+                        rows={3}
+                        placeholder="توضیحات تغییر وضعیت (اختیاری)"
+                        className="w-full resize-y rounded-xl border border-white/10 bg-black/25 p-3 text-sm outline-none focus:border-[#c99a86]/50"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={changeStatus}
+                        disabled={!statusTarget || actionLoading}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#c99a86] p-3 text-sm font-black text-black disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {actionLoading ? (
+                          <LoaderCircle size={17} className="animate-spin" />
+                        ) : (
+                          <CheckCircle2 size={17} />
+                        )}
+                        ثبت تغییر وضعیت
+                      </button>
+                    </div>
+                  </Panel>
+
+                  <Panel title="ثبت کد رهگیری ارسال">
+                    <p className="mb-3 text-xs leading-6 text-white/45">
+                      ثبت کد رهگیری فقط برای سفارش‌های در حال آماده‌سازی یا ارسال‌شده در بک‌اند مجاز است. اگر سفارش در حال آماده‌سازی باشد، با ثبت کد به وضعیت ارسال‌شده می‌رود.
+                    </p>
+
+                    <div className="flex flex-col gap-3 sm:flex-row">
+                      <input
+                        value={trackingCode}
+                        onChange={(event) => setTrackingCode(event.target.value)}
+                        maxLength={100}
+                        dir="ltr"
+                        placeholder="Tracking code"
+                        className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/25 p-3 text-left text-sm outline-none focus:border-[#c99a86]/50"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={saveTracking}
+                        disabled={
+                          actionLoading ||
+                          !trackingCode.trim() ||
+                          !["processing", "shipped"].includes(selected.status)
+                        }
+                        className="flex items-center justify-center gap-2 rounded-xl border border-[#c99a86]/40 px-5 py-3 text-sm text-[#e4bd8c] disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        {actionLoading ? (
+                          <LoaderCircle size={16} className="animate-spin" />
+                        ) : (
+                          <Send size={16} />
+                        )}
+                        ثبت کد رهگیری
+                      </button>
+                    </div>
+                  </Panel>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => copyText(selected.customer_phone || "")}
+                      disabled={!selected.customer_phone}
+                      className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-xs text-white/65 disabled:opacity-30"
+                    >
+                      <Copy size={14} />
+                      کپی شماره مشتری
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => copyText(selected.order_number)}
+                      className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-xs text-white/65"
+                    >
+                      <Copy size={14} />
+                      کپی شماره سفارش
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
-
-            <button
-              onClick={async () => {
-                setSaving(true);
-
-                try {
-                  await updateSelected(selected.id);
-                } catch (err: any) {
-                  setError(
-                    err?.message ||
-                      "دریافت جزئیات جدید ناموفق بود."
-                  );
-                } finally {
-                  setSaving(false);
-                }
-              }}
-              disabled={saving}
-              className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs text-white/70 hover:bg-white/5 disabled:opacity-40"
-            >
-              <RefreshCw
-                size={15}
-                className={
-                  saving ? "animate-spin" : ""
-                }
-              />
-              تازه‌سازی جزئیات
-            </button>
           </div>
         </div>
-      </section>
-    </div>
-  )}
-</main>
+      )}
+    </main>
+  );
+}
 
-);
-  }
+function StatCard({
+  label,
+  value,
+  icon,
+}: {
+  label: string;
+  value: number;
+  icon: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-2xl border border-[#c99a86]/15 bg-[#141311] p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-2 text-xs text-white/45">
+        {label}
+        <span className="text-[#c99a86]">{icon}</span>
+      </div>
+      <p className="mt-4 text-2xl font-black text-[#e4bd8c]">
+        {number(value)}
+      </p>
+    </div>
+  );
+}
