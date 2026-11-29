@@ -1,37 +1,43 @@
-
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 const SITE_URL = "https://jalali-cosmetics.onrender.com";
+const SITE_NAME = "پخش جلالی";
+const SITE_DESCRIPTION =
+  "فروشگاه تخصصی محصولات آرایشی، بهداشتی و مراقبت پوست و مو؛ مشاهده محصولات، برندها، دسته‌بندی‌ها و شرایط همکاری عمده.";
+
+const DEFAULT_TITLE =
+  "پخش جلالی | فروشگاه تخصصی لوازم آرایشی و بهداشتی";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
 
   title: {
-    default: "پخش جلالی | فروشگاه تخصصی لوازم آرایشی و بهداشتی",
+    default: DEFAULT_TITLE,
     template: "%s | پخش جلالی",
   },
 
-  description:
-    "به فروشگاه پخش جلالی خوش آمدید؛ مشاهده محصولات آرایشی، بهداشتی و مراقبت از پوست و مو، بررسی برندها و دسته‌بندی‌ها و آشنایی با شرایط خرید و همکاری عمده.",
+  description: SITE_DESCRIPTION,
 
-  applicationName: "پخش جلالی",
+  applicationName: SITE_NAME,
 
   keywords: [
     "پخش جلالی",
-    "خرید لوازم آرایشی",
-    "فروشگاه آرایشی و بهداشتی",
-    "خرید محصولات مراقبت پوست",
-    "محصولات مراقبت مو",
-    "خرید عمده لوازم آرایشی",
-    "پخش محصولات بهداشتی",
-    "برندهای آرایشی",
     "JALALI COSMETICS",
+    "فروشگاه لوازم آرایشی",
+    "خرید لوازم آرایشی",
+    "محصولات بهداشتی",
+    "مراقبت پوست",
+    "مراقبت مو",
+    "خرید عمده لوازم آرایشی",
+    "پخش محصولات آرایشی",
+    "برندهای آرایشی",
+    "محصولات مراقبت زیبایی",
   ],
 
   authors: [
     {
-      name: "پخش جلالی",
+      name: SITE_NAME,
       url: SITE_URL,
     },
   ],
@@ -61,17 +67,15 @@ export const metadata: Metadata = {
     type: "website",
     locale: "fa_IR",
     url: SITE_URL,
-    siteName: "پخش جلالی",
+    siteName: SITE_NAME,
     title: "پخش جلالی | زیبایی، انتخاب و اعتماد",
-    description:
-      "دنیایی از محصولات آرایشی، بهداشتی و مراقبت زیبایی؛ مشاهده محصولات، آشنایی با برندها و ثبت درخواست همکاری تجاری.",
+    description: SITE_DESCRIPTION,
   },
 
   twitter: {
     card: "summary_large_image",
-    title: "پخش جلالی | فروشگاه تخصصی زیبایی",
-    description:
-      "محصولات آرایشی و بهداشتی، برندهای متنوع و خدمات همکاری تجاری.",
+    title: DEFAULT_TITLE,
+    description: SITE_DESCRIPTION,
   },
 
   formatDetection: {
@@ -79,13 +83,27 @@ export const metadata: Metadata = {
     email: true,
     address: false,
   },
+
+  referrer: "strict-origin-when-cross-origin",
+
+  // در صورت وجود فایل‌های آیکون، مسیرهای زیر را نگه دارید.
+  icons: {
+    icon: [
+      { url: "/favicon.ico" },
+      { url: "/icon.png", type: "image/png" },
+    ],
+    apple: "/apple-icon.png",
+  },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 5,
-  themeColor: "#0B0B0D",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F7F4F1" },
+    { media: "(prefers-color-scheme: dark)", color: "#0B0B0D" },
+  ],
   colorScheme: "light",
 };
 
