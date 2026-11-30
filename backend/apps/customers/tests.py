@@ -73,6 +73,7 @@ class CustomerProfileTests(TestCase):
 
     def setUp(self):
         User = get_user_model()
+
         self.user = User.objects.create_user(
             username="customer_test",
             password="Test-password-123!",
@@ -93,7 +94,7 @@ class CustomerProfileTests(TestCase):
             CustomerProfile.PartnerStatus.NONE,
         )
 
-    def test_profile_serializer_fields_are_read_only(self):
+    def test_profile_serializer_contains_username(self):
         profile = CustomerProfile.objects.create(
             user=self.user,
         )
@@ -103,12 +104,45 @@ class CustomerProfileTests(TestCase):
         )
 
         self.assertIn("username", serializer.data)
-        self.assertIn("account_type", serializer.data)
-
         self.assertEqual(
             serializer.data["username"],
             self.user.username,
         )
+
+    def test_profile_sensitive_fields_are_read_only(self):
+        profile = CustomerProfile.objects.create(
+            user=self.user,
+        )
+
+        serializer = CustomerProfileSerializer(
+            instance=profile,
+            data={
+                "account_type": "wholesale",
+                "partner_status": "approved",
+                "is_verified": True,
+            },
+            partial=True,
+        )
+
+        self.assertTrue(
+            serializer.is_valid(),
+            serializer.errors,
+        )
+
+        serializer.save()
+        profile.refresh_from_db()
+
+        self.assertEqual(
+            profile.account_type,
+            CustomerProfile.AccountType.RETAIL,
+        )
+
+        self.assertEqual(
+            profile.partner_status,
+            CustomerProfile.PartnerStatus.NONE,
+        )
+
+        self.assertFalse(profile.is_verified)
 
 
 class CustomerAddressTests(TestCase):
@@ -118,6 +152,11 @@ class CustomerAddressTests(TestCase):
 
         self.user = User.objects.create_user(
             username="address_customer",
+            password="Test-password-123!",
+        )
+
+        self.other_user = User.objects.create_user(
+            username="other_address_customer",
             password="Test-password-123!",
         )
 
@@ -132,6 +171,19 @@ class CustomerAddressTests(TestCase):
             "address": "نشانی آزمایشی",
             "is_default": True,
         }
+
+    def create_address(self, customer, title, is_default=False):
+        return CustomerAddress.objects.create(
+            customer=customer,
+            title=title,
+            recipient_name="مشتری آزمایشی",
+            recipient_phone="09123456789",
+            province="تهران",
+            city="تهران",
+            postal_code="1234567890",
+            address="نشانی آزمایشی",
+            is_default=is_default,
+        )
 
     def test_valid_address(self):
         serializer = CustomerAddressSerializer(
@@ -190,11 +242,15 @@ class CustomerAddressTests(TestCase):
         self.assertIn("postal_code", serializer.errors)
 
     def test_persian_postal_code_is_normalized(self):
-        payload = self.get_address_payload()
+        serializer = CustomerAddressSerializer(
+            data=self.get_address_payload(),
+        )
 
-        serializer = CustomerAddressSerializer(data=payload)
+        self.assertTrue(
+            serializer.is_valid(),
+            serializer.errors,
+        )
 
-        self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(
             serializer.validated_data["postal_code"],
             "1234567890",
@@ -209,35 +265,108 @@ class CustomerAddressTests(TestCase):
         self.assertFalse(serializer.is_valid())
         self.assertIn("title", serializer.errors)
 
+    def test_empty_recipient_name_is_rejected(self):
+        payload = self.get_address_payload()
+        payload["recipient_name"] = "   "
+
+        serializer = CustomerAddressSerializer(data=payload)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("recipient_name", serializer.errors)
+
     def test_only_one_default_address_remains(self):
-        first = CustomerAddress.objects.create(
-            customer=self.user,
-            title="آدرس اول",
-            recipient_name="مشتری",
-            recipient_phone="09123456789",
-            province="تهران",
-            city="تهران",
-            postal_code="1234567890",
-            address="نشانی اول",
+        first = self.create_address(
+            self.user,
+            "آدرس اول",
             is_default=True,
         )
 
-        second = CustomerAddress.objects.create(
-            customer=self.user,
-            title="آدرس دوم",
-            recipient_name="مشتری",
-            recipient_phone="09123456789",
-            province="تهران",
-            city="تهران",
-            postal_code="1234567890",
-            address="نشانی دوم",
+        second = self.create_address(
+            self.user,
+            "آدرس دوم",
             is_default=True,
         )
 
         first.refresh_from_db()
+        second.refresh_from_db()
 
         self.assertFalse(first.is_default)
         self.assertTrue(second.is_default)
+
+        self.assertEqual(
+            CustomerAddress.objects.filter(
+                customer=self.user,
+                is_default=True,
+            ).count(),
+            1,
+        )
+
+    def test_changing_default_address_clears_previous_default(self):
+        first = self.create_address(
+            self.user,
+            "آدرس اول",
+            is_default=True,
+        )
+
+        second = self.create_address(
+            self.user,
+            "آدرس دوم",
+            is_default=False,
+        )
+
+        serializer = CustomerAddressSerializer(
+            instance=second,
+            data={"is_default": True},
+            partial=True,
+        )
+
+        self.assertTrue(
+            serializer.is_valid(),
+            serializer.errors,
+        )
+
+        serializer.save()
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+
+        self.assertFalse(first.is_default)
+        self.assertTrue(second.is_default)
+
+    def test_default_address_is_scoped_to_customer(self):
+        first = self.create_address(
+            self.user,
+            "آدرس مشتری اول",
+            is_default=True,
+        )
+
+        second = self.create_address(
+            self.other_user,
+            "آدرس مشتری دوم",
+            is_default=True,
+        )
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+
+        self.assertTrue(first.is_default)
+        self.assertTrue(second.is_default)
+
+    def test_address_customer_is_not_writable_through_serializer(self):
+        payload = self.get_address_payload()
+        payload["customer"] = self.other_user.pk
+
+        serializer = CustomerAddressSerializer(data=payload)
+
+        self.assertTrue(
+            serializer.is_valid(),
+            serializer.errors,
+        )
+
+        self.assertNotIn(
+            "customer",
+            serializer.validated_data,
+        )
 
 
 class PartnerApplicationTests(TestCase):
@@ -269,7 +398,7 @@ class PartnerApplicationTests(TestCase):
 
     def make_serializer(self, payload=None):
         return PartnerApplicationSerializer(
-            data=payload or self.get_payload(),
+            data=payload if payload is not None else self.get_payload(),
             context={"request": self.request},
         )
 
@@ -338,6 +467,15 @@ class PartnerApplicationTests(TestCase):
         self.assertFalse(serializer.is_valid())
         self.assertIn("business_name", serializer.errors)
 
+    def test_empty_owner_name_is_rejected(self):
+        payload = self.get_payload()
+        payload["owner_name"] = "   "
+
+        serializer = self.make_serializer(payload)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("owner_name", serializer.errors)
+
     def test_pending_application_blocks_duplicate(self):
         PartnerApplication.objects.create(
             customer=self.user,
@@ -391,7 +529,7 @@ class PartnerApplicationTests(TestCase):
             application.phone,
         )
 
-    def test_national_id_is_not_returned(self):
+    def test_national_id_is_not_returned_to_customer(self):
         application = PartnerApplication.objects.create(
             customer=self.user,
             **self.get_payload(),
@@ -420,4 +558,31 @@ class PartnerApplicationTests(TestCase):
         self.assertNotIn(
             "status",
             serializer.validated_data,
+        )
+
+    def test_unauthenticated_request_is_rejected(self):
+        request = SimpleNamespace(
+            user=SimpleNamespace(is_authenticated=False),
+        )
+
+        serializer = PartnerApplicationSerializer(
+            data=self.get_payload(),
+            context={"request": request},
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn(
+            "non_field_errors",
+            serializer.errors,
+        )
+
+    def test_missing_request_context_is_rejected(self):
+        serializer = PartnerApplicationSerializer(
+            data=self.get_payload(),
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn(
+            "non_field_errors",
+            serializer.errors,
         )
