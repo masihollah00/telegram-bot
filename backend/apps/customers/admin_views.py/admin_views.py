@@ -1,4 +1,4 @@
-
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
@@ -12,6 +12,8 @@ from rest_framework.mixins import (
 )
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
+
+from apps.core.throttles import AdminUserRateThrottle
 
 from .models import CustomerProfile, PartnerApplication
 
@@ -134,6 +136,7 @@ class CustomerAdminViewSet(
 ):
     serializer_class = CustomerAdminSerializer
     permission_classes = [IsAdminUser]
+    throttle_classes = [AdminUserRateThrottle]
 
     filter_backends = [
         filters.SearchFilter,
@@ -202,6 +205,11 @@ class CustomerAdminViewSet(
             "is_verified",
         }
 
+        if not hasattr(request.data, "keys"):
+            raise ValidationError({
+                "detail": "ساختار اطلاعات ارسالی معتبر نیست."
+            })
+
         unknown = set(request.data.keys()) - allowed_fields
 
         if unknown:
@@ -219,11 +227,12 @@ class CustomerAdminViewSet(
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def set_active(self, request, pk=None):
-        profile = (
-            CustomerProfile.objects
-            .select_for_update()
-            .select_related("user")
-            .get(pk=self.get_object().pk)
+        profile = self.get_object()
+
+        User = get_user_model()
+
+        user = User.objects.select_for_update().get(
+            pk=profile.user_id
         )
 
         value = request.data.get("is_active")
@@ -233,12 +242,12 @@ class CustomerAdminViewSet(
                 "is_active": "مقدار باید true یا false باشد."
             })
 
-        profile.user.is_active = value
-        profile.user.save(update_fields=["is_active"])
+        user.is_active = value
+        user.save(update_fields=["is_active"])
 
         return Response({
             "success": True,
-            "is_active": profile.user.is_active,
+            "is_active": user.is_active,
         })
 
 
@@ -247,6 +256,7 @@ class PartnerApplicationAdminViewSet(
 ):
     serializer_class = PartnerApplicationAdminSerializer
     permission_classes = [IsAdminUser]
+    throttle_classes = [AdminUserRateThrottle]
 
     filter_backends = [
         filters.SearchFilter,
@@ -291,12 +301,23 @@ class PartnerApplicationAdminViewSet(
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def review(self, request, pk=None):
-        application_id = self.get_object().pk
+        initial_application = self.get_object()
+
+        User = get_user_model()
+
+        # همیشه ابتدا کاربر قفل می‌شود تا ترتیب قفل‌ها
+        # در درخواست‌های هم‌زمان یکسان باشد.
+        customer = User.objects.select_for_update().get(
+            pk=initial_application.customer_id
+        )
 
         application = (
             PartnerApplication.objects
             .select_for_update()
-            .get(pk=application_id)
+            .get(
+                pk=initial_application.pk,
+                customer=customer,
+            )
         )
 
         new_status = request.data.get("status")
@@ -319,7 +340,7 @@ class PartnerApplicationAdminViewSet(
             })
 
         profile, _ = CustomerProfile.objects.get_or_create(
-            user=application.customer
+            user=customer
         )
 
         profile = (
@@ -330,12 +351,12 @@ class PartnerApplicationAdminViewSet(
 
         application.status = new_status
         application.review_note = review_note.strip()
-        application.reviewed_by = request.user
 
         if new_status == PartnerApplication.Status.PENDING:
             application.reviewed_by = None
             application.reviewed_at = None
         else:
+            application.reviewed_by = request.user
             application.reviewed_at = timezone.now()
 
         application.save(update_fields=[
@@ -346,35 +367,51 @@ class PartnerApplicationAdminViewSet(
             "updated_at",
         ])
 
-        if new_status == PartnerApplication.Status.APPROVED:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.APPROVED
-            )
-            profile.account_type = (
-                CustomerProfile.AccountType.WHOLESALE
-            )
+        # وضعیت پروفایل همیشه از جدیدترین درخواست مشتری
+        # تعیین می‌شود، نه صرفاً درخواستی که اکنون بررسی شد.
+        latest_application = (
+            PartnerApplication.objects
+            .filter(customer=customer)
+            .order_by("-created_at", "-pk")
+            .first()
+        )
 
-        elif new_status == PartnerApplication.Status.REJECTED:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.REJECTED
-            )
-            profile.account_type = (
-                CustomerProfile.AccountType.RETAIL
-            )
+        if latest_application is not None:
+            if (
+                latest_application.status
+                == PartnerApplication.Status.APPROVED
+            ):
+                profile.partner_status = (
+                    CustomerProfile.PartnerStatus.APPROVED
+                )
+                profile.account_type = (
+                    CustomerProfile.AccountType.WHOLESALE
+                )
 
-        else:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.PENDING
-            )
-            profile.account_type = (
-                CustomerProfile.AccountType.RETAIL
-            )
+            elif (
+                latest_application.status
+                == PartnerApplication.Status.REJECTED
+            ):
+                profile.partner_status = (
+                    CustomerProfile.PartnerStatus.REJECTED
+                )
+                profile.account_type = (
+                    CustomerProfile.AccountType.RETAIL
+                )
 
-        profile.save(update_fields=[
-            "partner_status",
-            "account_type",
-            "updated_at",
-        ])
+            else:
+                profile.partner_status = (
+                    CustomerProfile.PartnerStatus.PENDING
+                )
+                profile.account_type = (
+                    CustomerProfile.AccountType.RETAIL
+                )
+
+            profile.save(update_fields=[
+                "partner_status",
+                "account_type",
+                "updated_at",
+            ])
 
         return Response({
             "success": True,
