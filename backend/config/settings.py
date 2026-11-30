@@ -1,4 +1,3 @@
-
 import os
 from pathlib import Path
 
@@ -18,6 +17,12 @@ def env_list(name, default=""):
 
 
 # ---------------------------------------------------------
+# ENVIRONMENT
+# ---------------------------------------------------------
+
+DEBUG = env_bool("DJANGO_DEBUG", env_bool("DEBUG", False))
+
+# ---------------------------------------------------------
 # SECURITY
 # ---------------------------------------------------------
 
@@ -26,23 +31,23 @@ SECRET_KEY = os.getenv(
     os.getenv("SECRET_KEY", ""),
 )
 
-if not SECRET_KEY and not env_bool("DJANGO_DEBUG", False):
+if not SECRET_KEY and not DEBUG:
     raise RuntimeError(
-        "DJANGO_SECRET_KEY باید در محیط سرور تنظیم شود."
+        "DJANGO_SECRET_KEY باید در محیط تولید تنظیم شود."
     )
 
 if not SECRET_KEY:
     SECRET_KEY = "jalali-local-development-only-key"
 
-DEBUG = env_bool("DJANGO_DEBUG", env_bool("DEBUG", False))
-
 ALLOWED_HOSTS = env_list(
     "DJANGO_ALLOWED_HOSTS",
-    os.getenv("ALLOWED_HOSTS", ""),
+    "jalali-backend.onrender.com,localhost,127.0.0.1",
 )
 
-CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
-
+CSRF_TRUSTED_ORIGINS = env_list(
+    "CSRF_TRUSTED_ORIGINS",
+    "https://jalali-cosmetics.onrender.com",
+)
 
 # ---------------------------------------------------------
 # APPLICATIONS
@@ -65,7 +70,6 @@ INSTALLED_APPS = [
     "apps.customers",
 ]
 
-
 # ---------------------------------------------------------
 # MIDDLEWARE
 # ---------------------------------------------------------
@@ -81,7 +85,6 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
-
 
 # ---------------------------------------------------------
 # URLS AND TEMPLATES
@@ -108,12 +111,11 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
-
 # ---------------------------------------------------------
 # DATABASE
 # ---------------------------------------------------------
 
-DATABASE_URL = os.getenv("DATABASE_URL", "")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 if DATABASE_URL:
     try:
@@ -128,9 +130,15 @@ if DATABASE_URL:
         }
     except ImportError as exc:
         raise RuntimeError(
-            "برای استفاده از DATABASE_URL باید dj-database-url نصب باشد."
+            "بسته dj-database-url نصب نشده است."
         ) from exc
 else:
+    if not DEBUG:
+        raise RuntimeError(
+            "DATABASE_URL در محیط تولید تنظیم نشده است. "
+            "اتصال PostgreSQL را در Render بررسی کنید."
+        )
+
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
@@ -138,26 +146,36 @@ else:
         }
     }
 
-
 # ---------------------------------------------------------
 # PASSWORD VALIDATION
 # ---------------------------------------------------------
 
 AUTH_PASSWORD_VALIDATORS = [
     {
-        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "UserAttributeSimilarityValidator"
+        ),
     },
     {
-        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "MinimumLengthValidator"
+        ),
     },
     {
-        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "CommonPasswordValidator"
+        ),
     },
     {
-        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "NumericPasswordValidator"
+        ),
     },
 ]
-
 
 # ---------------------------------------------------------
 # LANGUAGE AND TIME
@@ -168,22 +186,29 @@ TIME_ZONE = "Asia/Tehran"
 USE_I18N = True
 USE_TZ = True
 
-
 # ---------------------------------------------------------
 # STATIC AND MEDIA
 # ---------------------------------------------------------
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STATICFILES_STORAGE = (
-    "whitenoise.storage.CompressedManifestStaticFilesStorage"
-)
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": (
+            "whitenoise.storage."
+            "CompressedManifestStaticFilesStorage"
+        ),
+    },
+}
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-
 
 # ---------------------------------------------------------
 # DJANGO REST FRAMEWORK
@@ -205,6 +230,10 @@ REST_FRAMEWORK = {
 
     "PAGE_SIZE": 24,
 
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.ScopedRateThrottle",
+    ],
+
     "DEFAULT_THROTTLE_RATES": {
         "admin_write": "60/hour",
         "admin_upload": "20/hour",
@@ -212,12 +241,14 @@ REST_FRAMEWORK = {
     },
 }
 
-
 # ---------------------------------------------------------
 # CORS
 # ---------------------------------------------------------
 
-CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
+CORS_ALLOWED_ORIGINS = env_list(
+    "CORS_ALLOWED_ORIGINS",
+    "https://jalali-cosmetics.onrender.com",
+)
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -231,30 +262,36 @@ CORS_ALLOW_HEADERS = [
     "x-requested-with",
 ]
 
-if not CORS_ALLOWED_ORIGINS and DEBUG:
-    CORS_ALLOW_ALL_ORIGINS = True
-else:
-    CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_METHODS = [
+    "DELETE",
+    "GET",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT",
+]
 
+CORS_ALLOW_ALL_ORIGINS = False
 
 # ---------------------------------------------------------
-# CROSS-ORIGIN SESSION AND CSRF COOKIES
+# SESSION AND CSRF COOKIES
 # ---------------------------------------------------------
 
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = not DEBUG
-SESSION_COOKIE_SAMESITE = (
-    os.getenv("SESSION_COOKIE_SAMESITE", "None")
+SESSION_COOKIE_SAMESITE = os.getenv(
+    "SESSION_COOKIE_SAMESITE",
+    "None" if not DEBUG else "Lax",
 )
 
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SAMESITE = (
-    os.getenv("CSRF_COOKIE_SAMESITE", "None")
+CSRF_COOKIE_SAMESITE = os.getenv(
+    "CSRF_COOKIE_SAMESITE",
+    "None" if not DEBUG else "Lax",
 )
 
 CSRF_USE_SESSIONS = False
-
 
 # ---------------------------------------------------------
 # PROXY AND HTTPS
@@ -279,4 +316,31 @@ if not DEBUG:
     )
 
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-    SECURE_HSTS_PRELOAD = True
+    SECURE_HSTS_PRELOAD = False
+else:
+    SECURE_SSL_REDIRECT = False
+
+# ---------------------------------------------------------
+# LOGGING
+# ---------------------------------------------------------
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": os.getenv("DJANGO_LOG_LEVEL", "INFO"),
+    },
+    "loggers": {
+        "django.request": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+    },
+}
