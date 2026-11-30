@@ -1,48 +1,47 @@
+
 import uuid
 
-from django.conf import settings
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
-from django.utils.text import slugify
 
 
 class ProductCategory(models.Model):
     name = models.CharField(
         max_length=150,
         unique=True,
-        verbose_name="نام دسته‌بندی"
+        verbose_name="نام دسته‌بندی",
     )
     slug = models.SlugField(
         max_length=180,
         unique=True,
         allow_unicode=True,
-        verbose_name="شناسه آدرس"
+        verbose_name="شناسه آدرس",
     )
     description = models.TextField(
         blank=True,
-        verbose_name="توضیحات"
+        verbose_name="توضیحات",
     )
     image = models.ImageField(
         upload_to="products/categories/",
         blank=True,
         null=True,
-        verbose_name="تصویر دسته‌بندی"
+        verbose_name="تصویر دسته‌بندی",
     )
     is_active = models.BooleanField(
         default=True,
-        verbose_name="فعال"
+        verbose_name="فعال",
     )
     sort_order = models.PositiveIntegerField(
         default=0,
-        verbose_name="ترتیب نمایش"
+        verbose_name="ترتیب نمایش",
     )
     created_at = models.DateTimeField(
         auto_now_add=True,
-        verbose_name="تاریخ ایجاد"
+        verbose_name="تاریخ ایجاد",
     )
     updated_at = models.DateTimeField(
         auto_now=True,
-        verbose_name="آخرین بروزرسانی"
+        verbose_name="آخرین بروزرسانی",
     )
 
     class Meta:
@@ -58,35 +57,35 @@ class ProductBrand(models.Model):
     name = models.CharField(
         max_length=150,
         unique=True,
-        verbose_name="نام برند"
+        verbose_name="نام برند",
     )
     slug = models.SlugField(
         max_length=180,
         unique=True,
         allow_unicode=True,
-        verbose_name="شناسه آدرس"
+        verbose_name="شناسه آدرس",
     )
     description = models.TextField(
         blank=True,
-        verbose_name="توضیحات برند"
+        verbose_name="توضیحات برند",
     )
     logo = models.ImageField(
         upload_to="products/brands/",
         blank=True,
         null=True,
-        verbose_name="لوگوی برند"
+        verbose_name="لوگوی برند",
     )
     website = models.URLField(
         blank=True,
-        verbose_name="وب‌سایت رسمی"
+        verbose_name="وب‌سایت رسمی",
     )
     is_active = models.BooleanField(
         default=True,
-        verbose_name="فعال"
+        verbose_name="فعال",
     )
     created_at = models.DateTimeField(
         auto_now_add=True,
-        verbose_name="تاریخ ایجاد"
+        verbose_name="تاریخ ایجاد",
     )
 
     class Meta:
@@ -106,35 +105,35 @@ class Product(models.Model):
     id = models.UUIDField(
         primary_key=True,
         default=uuid.uuid4,
-        editable=False
+        editable=False,
     )
     name = models.CharField(
         max_length=220,
-        verbose_name="نام محصول"
+        verbose_name="نام محصول",
     )
     slug = models.SlugField(
         max_length=240,
         unique=True,
         allow_unicode=True,
-        verbose_name="شناسه آدرس"
+        verbose_name="شناسه آدرس",
     )
     sku = models.CharField(
         max_length=80,
         unique=True,
         db_index=True,
-        verbose_name="کد محصول"
+        verbose_name="کد محصول",
     )
     barcode = models.CharField(
         max_length=100,
         blank=True,
         db_index=True,
-        verbose_name="بارکد"
+        verbose_name="بارکد",
     )
     category = models.ForeignKey(
         ProductCategory,
         on_delete=models.PROTECT,
         related_name="products",
-        verbose_name="دسته‌بندی"
+        verbose_name="دسته‌بندی",
     )
     brand = models.ForeignKey(
         ProductBrand,
@@ -142,82 +141,82 @@ class Product(models.Model):
         null=True,
         blank=True,
         related_name="products",
-        verbose_name="برند"
+        verbose_name="برند",
     )
     short_description = models.CharField(
         max_length=350,
         blank=True,
-        verbose_name="توضیح کوتاه"
+        verbose_name="توضیح کوتاه",
     )
     description = models.TextField(
         blank=True,
-        verbose_name="توضیحات کامل"
+        verbose_name="توضیحات کامل",
     )
     image = models.ImageField(
         upload_to="products/main/",
         blank=True,
         null=True,
-        verbose_name="تصویر اصلی"
+        verbose_name="تصویر اصلی",
     )
     public_price = models.PositiveBigIntegerField(
         default=0,
         validators=[MinValueValidator(0)],
-        verbose_name="قیمت عمومی به تومان"
+        verbose_name="قیمت عمومی به تومان",
     )
     cost_price = models.PositiveBigIntegerField(
         default=0,
         validators=[MinValueValidator(0)],
-        verbose_name="قیمت خرید به تومان"
+        verbose_name="قیمت خرید به تومان",
     )
     stock_quantity = models.PositiveIntegerField(
         default=0,
-        verbose_name="موجودی واقعی انبار"
+        verbose_name="موجودی واقعی انبار",
     )
     minimum_order_quantity = models.PositiveIntegerField(
         default=1,
         validators=[MinValueValidator(1)],
-        verbose_name="حداقل تعداد سفارش"
+        verbose_name="حداقل تعداد سفارش",
     )
     units_per_carton = models.PositiveIntegerField(
         default=1,
         validators=[MinValueValidator(1)],
-        verbose_name="تعداد در هر کارتن"
+        verbose_name="تعداد در هر کارتن",
     )
     availability = models.CharField(
         max_length=20,
         choices=Availability.choices,
         default=Availability.OUT_OF_STOCK,
-        verbose_name="وضعیت موجودی"
+        verbose_name="وضعیت موجودی",
     )
     is_active = models.BooleanField(
         default=True,
-        verbose_name="فعال در فروشگاه"
+        verbose_name="فعال در فروشگاه",
     )
     is_featured = models.BooleanField(
         default=False,
-        verbose_name="محصول ویژه"
+        verbose_name="محصول ویژه",
     )
     weight_grams = models.PositiveIntegerField(
         default=0,
-        verbose_name="وزن به گرم"
+        verbose_name="وزن به گرم",
     )
     seo_title = models.CharField(
         max_length=220,
         blank=True,
-        verbose_name="عنوان سئو"
+        verbose_name="عنوان سئو",
     )
     seo_description = models.CharField(
         max_length=320,
         blank=True,
-        verbose_name="توضیحات سئو"
+        verbose_name="توضیحات سئو",
     )
     created_at = models.DateTimeField(
         auto_now_add=True,
-        verbose_name="تاریخ ایجاد"
+        verbose_name="تاریخ ایجاد",
     )
     updated_at = models.DateTimeField(
         auto_now=True,
-        verbose_name="آخرین بروزرسانی"
+        verbose_name="آخرین بروزرسانی",
     )
 
     class Meta:
@@ -225,10 +224,22 @@ class Product(models.Model):
         verbose_name_plural = "محصولات"
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["sku"]),
-            models.Index(fields=["is_active", "availability"]),
-            models.Index(fields=["category", "is_active"]),
-            models.Index(fields=["brand", "is_active"]),
+            models.Index(
+                fields=["sku"],
+                name="jal_prod_sku_idx",
+            ),
+            models.Index(
+                fields=["is_active", "availability"],
+                name="jal_prod_active_avail_idx",
+            ),
+            models.Index(
+                fields=["category", "is_active"],
+                name="jal_prod_cat_active_idx",
+            ),
+            models.Index(
+                fields=["brand", "is_active"],
+                name="jal_prod_brand_active_idx",
+            ),
         ]
 
     def save(self, *args, **kwargs):
@@ -248,28 +259,28 @@ class ProductImage(models.Model):
         Product,
         on_delete=models.CASCADE,
         related_name="gallery",
-        verbose_name="محصول"
+        verbose_name="محصول",
     )
     image = models.ImageField(
         upload_to="products/gallery/",
-        verbose_name="تصویر"
+        verbose_name="تصویر",
     )
     alt_text = models.CharField(
         max_length=220,
         blank=True,
-        verbose_name="متن جایگزین تصویر"
+        verbose_name="متن جایگزین تصویر",
     )
     sort_order = models.PositiveIntegerField(
         default=0,
-        verbose_name="ترتیب نمایش"
+        verbose_name="ترتیب نمایش",
     )
     is_primary = models.BooleanField(
         default=False,
-        verbose_name="تصویر اصلی"
+        verbose_name="تصویر اصلی",
     )
     created_at = models.DateTimeField(
         auto_now_add=True,
-        verbose_name="تاریخ ثبت"
+        verbose_name="تاریخ ثبت",
     )
 
     class Meta:
@@ -286,23 +297,23 @@ class ProductPriceTier(models.Model):
         Product,
         on_delete=models.CASCADE,
         related_name="price_tiers",
-        verbose_name="محصول"
+        verbose_name="محصول",
     )
     minimum_quantity = models.PositiveIntegerField(
         validators=[MinValueValidator(1)],
-        verbose_name="حداقل تعداد"
+        verbose_name="حداقل تعداد",
     )
     unit_price = models.PositiveBigIntegerField(
         validators=[MinValueValidator(0)],
-        verbose_name="قیمت هر واحد به تومان"
+        verbose_name="قیمت هر واحد به تومان",
     )
     is_active = models.BooleanField(
         default=True,
-        verbose_name="فعال"
+        verbose_name="فعال",
     )
     created_at = models.DateTimeField(
         auto_now_add=True,
-        verbose_name="تاریخ ایجاد"
+        verbose_name="تاریخ ایجاد",
     )
 
     class Meta:
@@ -312,7 +323,7 @@ class ProductPriceTier(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["product", "minimum_quantity"],
-                name="unique_product_price_quantity"
+                name="unique_product_price_quantity",
             )
         ]
 
@@ -320,4 +331,4 @@ class ProductPriceTier(models.Model):
         return (
             f"{self.product.name} - "
             f"{self.minimum_quantity} عدد"
-  )
+        )
