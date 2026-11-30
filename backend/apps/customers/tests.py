@@ -160,10 +160,7 @@ class CustomerAddressTests(TestCase):
         serializer = CustomerAddressSerializer(data=payload)
 
         self.assertFalse(serializer.is_valid())
-        self.assertIn(
-            "recipient_phone",
-            serializer.errors,
-        )
+        self.assertIn("recipient_phone", serializer.errors)
 
     def test_non_numeric_postal_code_is_rejected(self):
         payload = self.get_address_payload()
@@ -172,9 +169,35 @@ class CustomerAddressTests(TestCase):
         serializer = CustomerAddressSerializer(data=payload)
 
         self.assertFalse(serializer.is_valid())
-        self.assertIn(
-            "postal_code",
-            serializer.errors,
+        self.assertIn("postal_code", serializer.errors)
+
+    def test_short_postal_code_is_rejected(self):
+        payload = self.get_address_payload()
+        payload["postal_code"] = "123456789"
+
+        serializer = CustomerAddressSerializer(data=payload)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("postal_code", serializer.errors)
+
+    def test_long_postal_code_is_rejected(self):
+        payload = self.get_address_payload()
+        payload["postal_code"] = "12345678901"
+
+        serializer = CustomerAddressSerializer(data=payload)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("postal_code", serializer.errors)
+
+    def test_persian_postal_code_is_normalized(self):
+        payload = self.get_address_payload()
+
+        serializer = CustomerAddressSerializer(data=payload)
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(
+            serializer.validated_data["postal_code"],
+            "1234567890",
         )
 
     def test_empty_title_is_rejected(self):
@@ -244,11 +267,14 @@ class PartnerApplicationTests(TestCase):
             "description": "توضیحات آزمایشی",
         }
 
-    def test_valid_application(self):
-        serializer = PartnerApplicationSerializer(
-            data=self.get_payload(),
+    def make_serializer(self, payload=None):
+        return PartnerApplicationSerializer(
+            data=payload or self.get_payload(),
             context={"request": self.request},
         )
+
+    def test_valid_application(self):
+        serializer = self.make_serializer()
 
         self.assertTrue(
             serializer.is_valid(),
@@ -260,35 +286,57 @@ class PartnerApplicationTests(TestCase):
             "09123456789",
         )
 
+    def test_persian_national_id_is_normalized(self):
+        payload = self.get_payload()
+        payload["national_id"] = "۱۲۳۴۵۶۷۸۹۰"
+
+        serializer = self.make_serializer(payload)
+
+        self.assertTrue(
+            serializer.is_valid(),
+            serializer.errors,
+        )
+
+        self.assertEqual(
+            serializer.validated_data["national_id"],
+            "1234567890",
+        )
+
+    def test_invalid_national_id_letters_are_rejected(self):
+        payload = self.get_payload()
+        payload["national_id"] = "ABC123"
+
+        serializer = self.make_serializer(payload)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("national_id", serializer.errors)
+
+    def test_short_national_id_is_rejected(self):
+        payload = self.get_payload()
+        payload["national_id"] = "123456789"
+
+        serializer = self.make_serializer(payload)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("national_id", serializer.errors)
+
+    def test_long_national_id_is_rejected(self):
+        payload = self.get_payload()
+        payload["national_id"] = "12345678901"
+
+        serializer = self.make_serializer(payload)
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("national_id", serializer.errors)
+
     def test_empty_business_name_is_rejected(self):
         payload = self.get_payload()
         payload["business_name"] = "   "
 
-        serializer = PartnerApplicationSerializer(
-            data=payload,
-            context={"request": self.request},
-        )
+        serializer = self.make_serializer(payload)
 
         self.assertFalse(serializer.is_valid())
-        self.assertIn(
-            "business_name",
-            serializer.errors,
-        )
-
-    def test_invalid_national_id_is_rejected(self):
-        payload = self.get_payload()
-        payload["national_id"] = "ABC123"
-
-        serializer = PartnerApplicationSerializer(
-            data=payload,
-            context={"request": self.request},
-        )
-
-        self.assertFalse(serializer.is_valid())
-        self.assertIn(
-            "national_id",
-            serializer.errors,
-        )
+        self.assertIn("business_name", serializer.errors)
 
     def test_pending_application_blocks_duplicate(self):
         PartnerApplication.objects.create(
@@ -296,15 +344,51 @@ class PartnerApplicationTests(TestCase):
             **self.get_payload(),
         )
 
-        serializer = PartnerApplicationSerializer(
-            data=self.get_payload(),
-            context={"request": self.request},
-        )
+        serializer = self.make_serializer()
 
         self.assertFalse(serializer.is_valid())
         self.assertIn(
             "non_field_errors",
             serializer.errors,
+        )
+
+    def test_application_creation_updates_profile(self):
+        serializer = self.make_serializer()
+
+        self.assertTrue(
+            serializer.is_valid(),
+            serializer.errors,
+        )
+
+        application = serializer.save()
+
+        profile = CustomerProfile.objects.get(
+            user=self.user,
+        )
+
+        self.assertEqual(
+            application.status,
+            PartnerApplication.Status.PENDING,
+        )
+
+        self.assertEqual(
+            profile.partner_status,
+            CustomerProfile.PartnerStatus.PENDING,
+        )
+
+        self.assertEqual(
+            profile.business_name,
+            application.business_name,
+        )
+
+        self.assertEqual(
+            profile.national_id,
+            application.national_id,
+        )
+
+        self.assertEqual(
+            profile.business_phone,
+            application.phone,
         )
 
     def test_national_id_is_not_returned(self):
@@ -326,10 +410,7 @@ class PartnerApplicationTests(TestCase):
         payload = self.get_payload()
         payload["status"] = "approved"
 
-        serializer = PartnerApplicationSerializer(
-            data=payload,
-            context={"request": self.request},
-        )
+        serializer = self.make_serializer(payload)
 
         self.assertTrue(
             serializer.is_valid(),
