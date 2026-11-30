@@ -24,8 +24,10 @@ import {
   Tag,
   Wallet,
   Globe,
+  Users,
 } from "lucide-react";
 
+import AdminOverviewPage from "./overview/page";
 import AdminProductsPage from "./products/page";
 import AdminOrdersPage from "./orders/page.tsx/page";
 import AdminCategoriesPage from "./categories/page";
@@ -35,6 +37,7 @@ import MediaAdminPage from "./media/page";
 import NavigationAdminPage from "./navigation/page";
 import AdminPageSections from "./pages/sections/page";
 import AdminThemesPage from "./design/themes/page";
+import AdminCustomersPage from "./customers/page.tsx/page";
 
 const API = (
   process.env.NEXT_PUBLIC_API_BASE_URL ||
@@ -59,7 +62,7 @@ const MODULES: ModuleItem[] = [
   {
     id: "overview",
     title: "نمای کلی",
-    description: "خلاصه وضعیت فروشگاه",
+    description: "خلاصه وضعیت فروشگاه و گزارش مدیریتی",
     href: "/admin/overview",
     icon: LayoutDashboard,
   },
@@ -69,6 +72,13 @@ const MODULES: ModuleItem[] = [
     description: "مدیریت محصولات، تصاویر و قیمت عمده",
     href: "/admin/products",
     icon: Package,
+  },
+  {
+    id: "customers",
+    title: "مدیریت مشتریان",
+    description: "حساب مشتریان و درخواست‌های همکاری",
+    href: "/admin/customers",
+    icon: Users,
   },
   {
     id: "categories",
@@ -152,6 +162,7 @@ const MODULES: ModuleItem[] = [
 const INTEGRATED_MODULES = [
   "overview",
   "products",
+  "customers",
   "orders",
   "categories",
   "brands",
@@ -190,7 +201,8 @@ async function getCsrfToken(): Promise<string> {
 
   if (!response.ok) {
     throw new Error(
-      data?.detail || "دریافت توکن امنیتی ناموفق بود."
+      data?.detail || data?.message ||
+      "دریافت توکن امنیتی ناموفق بود."
     );
   }
 
@@ -267,11 +279,12 @@ export default function AdminDashboardPage() {
         },
       });
 
-      if (!response.ok) {
-        const data = await readJson(response);
+      const data = await readJson(response);
 
+      if (!response.ok) {
         throw new Error(
           data?.detail ||
+          data?.message ||
           `خروج ناموفق بود: HTTP ${response.status}`
         );
       }
@@ -290,6 +303,7 @@ export default function AdminDashboardPage() {
 
   function openModule(id: string) {
     setMobileMenu(false);
+    setError("");
 
     if (INTEGRATED_MODULES.includes(id)) {
       setActive(id);
@@ -309,8 +323,14 @@ export default function AdminDashboardPage() {
 
   function renderActiveModule() {
     switch (active) {
+      case "overview":
+        return <AdminOverviewPage />;
+
       case "products":
         return <AdminProductsPage />;
+
+      case "customers":
+        return <AdminCustomersPage />;
 
       case "orders":
         return <AdminOrdersPage />;
@@ -345,11 +365,11 @@ export default function AdminDashboardPage() {
               </p>
 
               <h1 className="mt-3 text-2xl font-black text-[#e4bd8c] sm:text-3xl">
-                خوش آمدید به مرکز مدیریت
+                مرکز مدیریت فروشگاه
               </h1>
 
               <p className="mt-3 text-sm leading-7 text-white/40">
-                از این بخش می‌توانید قسمت‌های مختلف فروشگاه را مدیریت کنید.
+                بخش موردنظر را از منوی مدیریت انتخاب کنید.
               </p>
             </div>
 
