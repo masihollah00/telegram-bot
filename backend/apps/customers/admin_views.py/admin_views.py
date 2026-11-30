@@ -2,24 +2,49 @@
 from django.db import transaction
 from django.utils import timezone
 
-from rest_framework import filters, serializers, viewsets
+from rest_framework import filters, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from rest_framework.mixins import (
+    ListModelMixin,
+    RetrieveModelMixin,
+    UpdateModelMixin,
+)
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
-# نکته مهم: مدل‌ها در پوشه والد هستند؛ بنابراین دو نقطه لازم است.
-from ..models import CustomerProfile, PartnerApplication
+from .models import CustomerProfile, PartnerApplication
 
 
 class CustomerAdminSerializer(serializers.ModelSerializer):
-    username = serializers.CharField(source="user.username", read_only=True)
-    email = serializers.EmailField(source="user.email", read_only=True)
-    first_name = serializers.CharField(source="user.first_name", read_only=True)
-    last_name = serializers.CharField(source="user.last_name", read_only=True)
-    user_is_active = serializers.BooleanField(source="user.is_active", read_only=True)
-    date_joined = serializers.DateTimeField(source="user.date_joined", read_only=True)
-    last_login = serializers.DateTimeField(source="user.last_login", read_only=True)
+    username = serializers.CharField(
+        source="user.username",
+        read_only=True,
+    )
+    email = serializers.EmailField(
+        source="user.email",
+        read_only=True,
+    )
+    first_name = serializers.CharField(
+        source="user.first_name",
+        read_only=True,
+    )
+    last_name = serializers.CharField(
+        source="user.last_name",
+        read_only=True,
+    )
+    user_is_active = serializers.BooleanField(
+        source="user.is_active",
+        read_only=True,
+    )
+    date_joined = serializers.DateTimeField(
+        source="user.date_joined",
+        read_only=True,
+    )
+    last_login = serializers.DateTimeField(
+        source="user.last_login",
+        read_only=True,
+    )
 
     class Meta:
         model = CustomerProfile
@@ -50,12 +75,16 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
             "user_is_active",
             "date_joined",
             "last_login",
+            "account_type",
+            "partner_status",
             "created_at",
             "updated_at",
         )
 
 
-class PartnerApplicationAdminSerializer(serializers.ModelSerializer):
+class PartnerApplicationAdminSerializer(
+    serializers.ModelSerializer
+):
     customer_username = serializers.CharField(
         source="customer.username",
         read_only=True,
@@ -80,6 +109,7 @@ class PartnerApplicationAdminSerializer(serializers.ModelSerializer):
             "business_name",
             "owner_name",
             "phone",
+            "national_id",
             "business_license_number",
             "province",
             "city",
@@ -96,7 +126,12 @@ class PartnerApplicationAdminSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class CustomerAdminViewSet(viewsets.ModelViewSet):
+class CustomerAdminViewSet(
+    ListModelMixin,
+    RetrieveModelMixin,
+    UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
     serializer_class = CustomerAdminSerializer
     permission_classes = [IsAdminUser]
 
@@ -126,7 +161,10 @@ class CustomerAdminViewSet(viewsets.ModelViewSet):
     ordering = ["-created_at"]
 
     def get_queryset(self):
-        queryset = CustomerProfile.objects.select_related("user").all()
+        queryset = CustomerProfile.objects.select_related(
+            "user"
+        )
+
         params = self.request.query_params
 
         account_type = params.get("account_type")
@@ -135,10 +173,14 @@ class CustomerAdminViewSet(viewsets.ModelViewSet):
         active = params.get("active")
 
         if account_type:
-            queryset = queryset.filter(account_type=account_type)
+            queryset = queryset.filter(
+                account_type=account_type
+            )
 
         if partner_status:
-            queryset = queryset.filter(partner_status=partner_status)
+            queryset = queryset.filter(
+                partner_status=partner_status
+            )
 
         if verified in ("true", "1"):
             queryset = queryset.filter(is_verified=True)
@@ -153,11 +195,7 @@ class CustomerAdminViewSet(viewsets.ModelViewSet):
         return queryset
 
     def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-
         allowed_fields = {
-            "account_type",
-            "partner_status",
             "business_name",
             "province",
             "city",
@@ -172,11 +210,22 @@ class CustomerAdminViewSet(viewsets.ModelViewSet):
                 "fields": sorted(unknown),
             })
 
-        return super().partial_update(request, *args, **kwargs)
+        return super().partial_update(
+            request,
+            *args,
+            **kwargs,
+        )
 
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def set_active(self, request, pk=None):
-        profile = self.get_object()
+        profile = (
+            CustomerProfile.objects
+            .select_for_update()
+            .select_related("user")
+            .get(pk=self.get_object().pk)
+        )
+
         value = request.data.get("is_active")
 
         if not isinstance(value, bool):
@@ -193,7 +242,9 @@ class CustomerAdminViewSet(viewsets.ModelViewSet):
         })
 
 
-class PartnerApplicationAdminViewSet(viewsets.ReadOnlyModelViewSet):
+class PartnerApplicationAdminViewSet(
+    viewsets.ReadOnlyModelViewSet
+):
     serializer_class = PartnerApplicationAdminSerializer
     permission_classes = [IsAdminUser]
 
@@ -224,18 +275,29 @@ class PartnerApplicationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         queryset = PartnerApplication.objects.select_related(
             "customer",
             "reviewed_by",
-        ).all()
+        )
 
-        status = self.request.query_params.get("status")
-        if status:
-            queryset = queryset.filter(status=status)
+        application_status = self.request.query_params.get(
+            "status"
+        )
+
+        if application_status:
+            queryset = queryset.filter(
+                status=application_status
+            )
 
         return queryset
 
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def review(self, request, pk=None):
-        application = self.get_object()
+        application_id = self.get_object().pk
+
+        application = (
+            PartnerApplication.objects
+            .select_for_update()
+            .get(pk=application_id)
+        )
 
         new_status = request.data.get("status")
         review_note = request.data.get("review_note", "")
@@ -256,10 +318,25 @@ class PartnerApplicationAdminViewSet(viewsets.ReadOnlyModelViewSet):
                 "review_note": "یادداشت بررسی باید متن باشد."
             })
 
+        profile, _ = CustomerProfile.objects.get_or_create(
+            user=application.customer
+        )
+
+        profile = (
+            CustomerProfile.objects
+            .select_for_update()
+            .get(pk=profile.pk)
+        )
+
         application.status = new_status
         application.review_note = review_note.strip()
         application.reviewed_by = request.user
-        application.reviewed_at = timezone.now()
+
+        if new_status == PartnerApplication.Status.PENDING:
+            application.reviewed_by = None
+            application.reviewed_at = None
+        else:
+            application.reviewed_at = timezone.now()
 
         application.save(update_fields=[
             "status",
@@ -269,19 +346,29 @@ class PartnerApplicationAdminViewSet(viewsets.ReadOnlyModelViewSet):
             "updated_at",
         ])
 
-        profile, _ = CustomerProfile.objects.get_or_create(
-            user=application.customer
-        )
-
         if new_status == PartnerApplication.Status.APPROVED:
-            profile.partner_status = CustomerProfile.PartnerStatus.APPROVED
-            profile.account_type = CustomerProfile.AccountType.WHOLESALE
+            profile.partner_status = (
+                CustomerProfile.PartnerStatus.APPROVED
+            )
+            profile.account_type = (
+                CustomerProfile.AccountType.WHOLESALE
+            )
 
         elif new_status == PartnerApplication.Status.REJECTED:
-            profile.partner_status = CustomerProfile.PartnerStatus.REJECTED
+            profile.partner_status = (
+                CustomerProfile.PartnerStatus.REJECTED
+            )
+            profile.account_type = (
+                CustomerProfile.AccountType.RETAIL
+            )
 
         else:
-            profile.partner_status = CustomerProfile.PartnerStatus.PENDING
+            profile.partner_status = (
+                CustomerProfile.PartnerStatus.PENDING
+            )
+            profile.account_type = (
+                CustomerProfile.AccountType.RETAIL
+            )
 
         profile.save(update_fields=[
             "partner_status",
@@ -292,5 +379,7 @@ class PartnerApplicationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         return Response({
             "success": True,
             "message": "وضعیت درخواست همکاری ثبت شد.",
-            "application": self.get_serializer(application).data,
-        })
+            "application": self.get_serializer(
+                application
+            ).data,
+        }, status=status.HTTP_200_OK)
