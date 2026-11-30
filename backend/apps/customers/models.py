@@ -175,8 +175,14 @@ class PartnerApplication(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["status", "created_at"]),
-            models.Index(fields=["customer", "created_at"]),
+            models.Index(
+                fields=["status", "created_at"],
+                name="jal_partner_status_created",
+            ),
+            models.Index(
+                fields=["customer", "created_at"],
+                name="jal_partner_customer_created",
+            ),
         ]
 
     def __str__(self):
