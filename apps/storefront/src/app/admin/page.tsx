@@ -1,6 +1,8 @@
+
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { LucideIcon } from "lucide-react";
 import {
   LayoutDashboard,
   Package,
@@ -50,7 +52,7 @@ type ModuleItem = {
   title: string;
   description: string;
   href: string;
-  icon: any;
+  icon: LucideIcon;
 };
 
 const MODULES: ModuleItem[] = [
@@ -160,7 +162,7 @@ const INTEGRATED_MODULES = [
   "navigation",
 ];
 
-async function readJson(response: Response) {
+async function readJson(response: Response): Promise<any> {
   const contentType = response.headers.get("content-type") || "";
 
   if (contentType.includes("json")) {
@@ -179,6 +181,9 @@ async function getCsrfToken(): Promise<string> {
   const response = await fetch(`${API}${ENDPOINTS.csrf}`, {
     credentials: "include",
     cache: "no-store",
+    headers: {
+      Accept: "application/json",
+    },
   });
 
   const data = await readJson(response);
@@ -240,7 +245,7 @@ export default function AdminDashboardPage() {
   }, []);
 
   useEffect(() => {
-    checkSession();
+    void checkSession();
   }, [checkSession]);
 
   async function logout() {
@@ -301,70 +306,6 @@ export default function AdminDashboardPage() {
   const currentModule = MODULES.find(
     (item) => item.id === active
   );
-
-  if (checking) {
-    return (
-      <main
-        dir="rtl"
-        className="flex min-h-screen items-center justify-center bg-[#080808] text-white"
-      >
-        <div className="text-center">
-          <LoaderCircle
-            size={36}
-            className="mx-auto animate-spin text-[#d9ad78]"
-          />
-          <p className="mt-4 text-sm text-white/50">
-            در حال بررسی دسترسی مدیریت...
-          </p>
-        </div>
-      </main>
-    );
-  }
-
-  if (!admin) {
-    return (
-      <main
-        dir="rtl"
-        className="flex min-h-screen items-center justify-center bg-[#080808] px-5 text-white"
-      >
-        <div className="w-full max-w-md rounded-3xl border border-[#bd9568]/30 bg-[#151310] p-8 text-center">
-          <ShieldCheck
-            size={42}
-            className="mx-auto text-[#d9ad78]"
-          />
-
-          <h1 className="mt-5 text-xl font-black text-[#e4bd8c]">
-            ورود به پنل مدیریت
-          </h1>
-
-          <p className="mt-3 text-sm leading-7 text-white/50">
-            برای مشاهده داشبورد باید ابتدا وارد حساب مدیر شوید.
-          </p>
-
-          {error && (
-            <p className="mt-4 rounded-xl bg-red-500/10 p-3 text-xs text-red-300">
-              {error}
-            </p>
-          )}
-
-          <a
-            href="/"
-            className="mt-6 block rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] p-4 font-bold text-black"
-          >
-            بازگشت به صفحه ورود
-          </a>
-
-          <button
-            onClick={checkSession}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 p-3 text-sm text-white/60"
-          >
-            <RefreshCw size={15} />
-            بررسی مجدد نشست
-          </button>
-        </div>
-      </main>
-    );
-  }
 
   function renderActiveModule() {
     switch (active) {
@@ -466,6 +407,70 @@ export default function AdminDashboardPage() {
           </div>
         );
     }
+  }
+
+  if (checking) {
+    return (
+      <main
+        dir="rtl"
+        className="flex min-h-screen items-center justify-center bg-[#080808] text-white"
+      >
+        <div className="text-center">
+          <LoaderCircle
+            size={36}
+            className="mx-auto animate-spin text-[#d9ad78]"
+          />
+          <p className="mt-4 text-sm text-white/50">
+            در حال بررسی دسترسی مدیریت...
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!admin) {
+    return (
+      <main
+        dir="rtl"
+        className="flex min-h-screen items-center justify-center bg-[#080808] px-5 text-white"
+      >
+        <div className="w-full max-w-md rounded-3xl border border-[#bd9568]/30 bg-[#151310] p-8 text-center">
+          <ShieldCheck
+            size={42}
+            className="mx-auto text-[#d9ad78]"
+          />
+
+          <h1 className="mt-5 text-xl font-black text-[#e4bd8c]">
+            ورود به پنل مدیریت
+          </h1>
+
+          <p className="mt-3 text-sm leading-7 text-white/50">
+            برای مشاهده داشبورد باید ابتدا وارد حساب مدیر شوید.
+          </p>
+
+          {error && (
+            <p className="mt-4 rounded-xl bg-red-500/10 p-3 text-xs text-red-300">
+              {error}
+            </p>
+          )}
+
+          <a
+            href="/"
+            className="mt-6 block rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] p-4 font-bold text-black"
+          >
+            بازگشت به صفحه ورود
+          </a>
+
+          <button
+            onClick={checkSession}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 p-3 text-sm text-white/60"
+          >
+            <RefreshCw size={15} />
+            بررسی مجدد نشست
+          </button>
+        </div>
+      </main>
+    );
   }
 
   return (
