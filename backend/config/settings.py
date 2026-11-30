@@ -238,6 +238,7 @@ REST_FRAMEWORK = {
         "admin_write": "60/hour",
         "admin_upload": "20/hour",
         "admin_login": "10/hour",
+        "guest_order_tracking": "10/hour",
     },
 }
 
