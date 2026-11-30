@@ -1,44 +1,25 @@
-from django.db import transaction
-from django.db.models import Q
 
-from rest_framework import serializers, filters, viewsets
+from django.db import transaction
+from django.utils import timezone
+
+from rest_framework import filters, serializers, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
-from rest_framework.exceptions import ValidationError
 
-from .models import CustomerProfile, PartnerApplication
+# نکته مهم: مدل‌ها در پوشه والد هستند؛ بنابراین دو نقطه لازم است.
+from ..models import CustomerProfile, PartnerApplication
 
 
 class CustomerAdminSerializer(serializers.ModelSerializer):
-    username = serializers.CharField(
-        source="user.username",
-        read_only=True,
-    )
-    email = serializers.EmailField(
-        source="user.email",
-        read_only=True,
-    )
-    first_name = serializers.CharField(
-        source="user.first_name",
-        read_only=True,
-    )
-    last_name = serializers.CharField(
-        source="user.last_name",
-        read_only=True,
-    )
-    user_is_active = serializers.BooleanField(
-        source="user.is_active",
-        read_only=True,
-    )
-    date_joined = serializers.DateTimeField(
-        source="user.date_joined",
-        read_only=True,
-    )
-    last_login = serializers.DateTimeField(
-        source="user.last_login",
-        read_only=True,
-    )
+    username = serializers.CharField(source="user.username", read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
+    first_name = serializers.CharField(source="user.first_name", read_only=True)
+    last_name = serializers.CharField(source="user.last_name", read_only=True)
+    user_is_active = serializers.BooleanField(source="user.is_active", read_only=True)
+    date_joined = serializers.DateTimeField(source="user.date_joined", read_only=True)
+    last_login = serializers.DateTimeField(source="user.last_login", read_only=True)
 
     class Meta:
         model = CustomerProfile
@@ -145,10 +126,7 @@ class CustomerAdminViewSet(viewsets.ModelViewSet):
     ordering = ["-created_at"]
 
     def get_queryset(self):
-        queryset = CustomerProfile.objects.select_related(
-            "user"
-        ).all()
-
+        queryset = CustomerProfile.objects.select_related("user").all()
         params = self.request.query_params
 
         account_type = params.get("account_type")
@@ -157,14 +135,10 @@ class CustomerAdminViewSet(viewsets.ModelViewSet):
         active = params.get("active")
 
         if account_type:
-            queryset = queryset.filter(
-                account_type=account_type
-            )
+            queryset = queryset.filter(account_type=account_type)
 
         if partner_status:
-            queryset = queryset.filter(
-                partner_status=partner_status
-            )
+            queryset = queryset.filter(partner_status=partner_status)
 
         if verified in ("true", "1"):
             queryset = queryset.filter(is_verified=True)
@@ -198,11 +172,7 @@ class CustomerAdminViewSet(viewsets.ModelViewSet):
                 "fields": sorted(unknown),
             })
 
-        return super().partial_update(
-            request,
-            *args,
-            **kwargs,
-        )
+        return super().partial_update(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"])
     def set_active(self, request, pk=None):
@@ -257,7 +227,6 @@ class PartnerApplicationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         ).all()
 
         status = self.request.query_params.get("status")
-
         if status:
             queryset = queryset.filter(status=status)
 
@@ -290,8 +259,6 @@ class PartnerApplicationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         application.status = new_status
         application.review_note = review_note.strip()
         application.reviewed_by = request.user
-
-        from django.utils import timezone
         application.reviewed_at = timezone.now()
 
         application.save(update_fields=[
@@ -307,22 +274,14 @@ class PartnerApplicationAdminViewSet(viewsets.ReadOnlyModelViewSet):
         )
 
         if new_status == PartnerApplication.Status.APPROVED:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.APPROVED
-            )
-            profile.account_type = (
-                CustomerProfile.AccountType.WHOLESALE
-            )
+            profile.partner_status = CustomerProfile.PartnerStatus.APPROVED
+            profile.account_type = CustomerProfile.AccountType.WHOLESALE
 
         elif new_status == PartnerApplication.Status.REJECTED:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.REJECTED
-            )
+            profile.partner_status = CustomerProfile.PartnerStatus.REJECTED
 
         else:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.PENDING
-            )
+            profile.partner_status = CustomerProfile.PartnerStatus.PENDING
 
         profile.save(update_fields=[
             "partner_status",
