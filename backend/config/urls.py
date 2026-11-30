@@ -1,3 +1,4 @@
+
 from django.contrib import admin
 from django.http import JsonResponse
 from django.urls import include, path
@@ -12,7 +13,7 @@ def health_check(request):
 
 
 urlpatterns = [
-    # Health
+    # Health checks
     path("", health_check, name="root-health-check"),
     path("api/health/", health_check, name="health-check"),
 
@@ -35,5 +36,11 @@ urlpatterns = [
     path(
         "api/admin/store/",
         include("apps.orders.admin_urls"),
+    ),
+
+    # Customer and partner application management APIs
+    path(
+        "api/admin/store/",
+        include("apps.customers.admin_urls"),
     ),
 ]
