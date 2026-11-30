@@ -1,4 +1,3 @@
-
 from django.db import transaction
 from rest_framework import serializers
 
@@ -9,13 +8,18 @@ from .models import (
 )
 
 
-def normalize_phone(value):
-    value = str(value).translate(
-        str.maketrans(
-            "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
-            "01234567890123456789",
-        )
+PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩"
+ASCII_DIGITS = "01234567890123456789"
+
+
+def normalize_digits(value):
+    return str(value).translate(
+        str.maketrans(PERSIAN_DIGITS, ASCII_DIGITS)
     )
+
+
+def normalize_phone(value):
+    value = normalize_digits(value)
 
     for char in (" ", "-", "(", ")", "."):
         value = value.replace(char, "")
@@ -46,6 +50,7 @@ def normalize_phone(value):
 
 
 class CustomerProfileSerializer(serializers.ModelSerializer):
+
     username = serializers.CharField(
         source="user.username",
         read_only=True,
@@ -53,6 +58,7 @@ class CustomerProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = CustomerProfile
+
         fields = (
             "id",
             "username",
@@ -64,12 +70,15 @@ class CustomerProfileSerializer(serializers.ModelSerializer):
             "is_verified",
             "created_at",
         )
+
         read_only_fields = fields
 
 
 class CustomerAddressSerializer(serializers.ModelSerializer):
+
     class Meta:
         model = CustomerAddress
+
         fields = (
             "id",
             "title",
@@ -83,6 +92,7 @@ class CustomerAddressSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         )
+
         read_only_fields = (
             "id",
             "created_at",
@@ -94,31 +104,35 @@ class CustomerAddressSerializer(serializers.ModelSerializer):
 
     def validate_title(self, value):
         value = value.strip()
+
         if not value:
             raise serializers.ValidationError(
                 "عنوان آدرس الزامی است."
             )
+
         return value
 
     def validate_recipient_name(self, value):
         value = value.strip()
+
         if not value:
             raise serializers.ValidationError(
                 "نام گیرنده الزامی است."
             )
+
         return value
 
     def validate_postal_code(self, value):
-        value = value.translate(
-            str.maketrans(
-                "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
-                "01234567890123456789",
-            )
-        ).strip()
+        value = normalize_digits(value).strip()
 
-        if not value.isdigit():
+        if not value.isascii() or not value.isdigit():
             raise serializers.ValidationError(
-                "کد پستی باید عددی باشد."
+                "کد پستی باید فقط شامل عدد باشد."
+            )
+
+        if len(value) != 10:
+            raise serializers.ValidationError(
+                "کد پستی باید دقیقاً ۱۰ رقم باشد."
             )
 
         return value
@@ -127,6 +141,7 @@ class CustomerAddressSerializer(serializers.ModelSerializer):
 class PartnerApplicationSerializer(
     serializers.ModelSerializer
 ):
+
     national_id = serializers.CharField(
         write_only=True,
         max_length=20,
@@ -134,6 +149,7 @@ class PartnerApplicationSerializer(
 
     class Meta:
         model = PartnerApplication
+
         fields = (
             "id",
             "business_name",
@@ -150,6 +166,7 @@ class PartnerApplicationSerializer(
             "reviewed_at",
             "created_at",
         )
+
         read_only_fields = (
             "id",
             "status",
@@ -160,39 +177,38 @@ class PartnerApplicationSerializer(
 
     def validate_business_name(self, value):
         value = value.strip()
+
         if not value:
             raise serializers.ValidationError(
                 "نام کسب‌وکار الزامی است."
             )
+
         return value
 
     def validate_owner_name(self, value):
         value = value.strip()
+
         if not value:
             raise serializers.ValidationError(
                 "نام مالک الزامی است."
             )
+
         return value
 
     def validate_phone(self, value):
         return normalize_phone(value)
 
     def validate_national_id(self, value):
-        value = value.translate(
-            str.maketrans(
-                "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
-                "01234567890123456789",
-            )
-        ).strip()
+        value = normalize_digits(value).strip()
 
         if not value.isascii() or not value.isdigit():
             raise serializers.ValidationError(
                 "کد ملی باید فقط شامل عدد باشد."
             )
 
-        if not 8 <= len(value) <= 12:
+        if len(value) != 10:
             raise serializers.ValidationError(
-                "طول کد ملی معتبر نیست."
+                "کد ملی باید دقیقاً ۱۰ رقم باشد."
             )
 
         return value
@@ -200,7 +216,10 @@ class PartnerApplicationSerializer(
     def validate(self, attrs):
         request = self.context.get("request")
 
-        if not request or not request.user.is_authenticated:
+        if (
+            not request
+            or not request.user.is_authenticated
+        ):
             raise serializers.ValidationError(
                 "برای ثبت درخواست باید وارد حساب شوید."
             )
@@ -223,7 +242,7 @@ class PartnerApplicationSerializer(
         request = self.context["request"]
         user = request.user
 
-        # قفل حساب برای جلوگیری از ثبت هم‌زمان درخواست تکراری
+        # قفل حساب برای جلوگیری از درخواست‌های هم‌زمان
         type(user).objects.select_for_update().get(
             pk=user.pk
         )
@@ -251,6 +270,7 @@ class PartnerApplicationSerializer(
         profile.partner_status = (
             CustomerProfile.PartnerStatus.PENDING
         )
+
         profile.business_name = application.business_name
         profile.national_id = application.national_id
         profile.business_license_number = (
