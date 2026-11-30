@@ -1,6 +1,6 @@
 
+from django.db import transaction
 from django.db.models import Q
-from django.utils import timezone
 
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -70,6 +70,8 @@ class AdminOrderViewSet(viewsets.ReadOnlyModelViewSet):
                 "description": "توضیحات معتبر نیست."
             })
 
+        description = description.strip()
+
         if len(description) > 2000:
             raise ValidationError({
                 "description": "توضیحات بیش از حد طولانی است."
@@ -83,11 +85,15 @@ class AdminOrderViewSet(viewsets.ReadOnlyModelViewSet):
         )
 
         return Response(
-            OrderSerializer(order).data,
+            OrderSerializer(
+                order,
+                context={"request": request},
+            ).data,
             status=status.HTTP_200_OK,
         )
 
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def set_tracking(self, request, pk=None):
         order = self.get_object()
 
@@ -102,33 +108,54 @@ class AdminOrderViewSet(viewsets.ReadOnlyModelViewSet):
 
         if not tracking_code or len(tracking_code) > 100:
             raise ValidationError({
-                "tracking_code": "کد رهگیری باید بین ۱ تا ۱۰۰ نویسه باشد."
+                "tracking_code": (
+                    "کد رهگیری باید بین ۱ تا ۱۰۰ نویسه باشد."
+                )
             })
+
+        # قفل سفارش برای جلوگیری از تغییر هم‌زمان
+        order = (
+            Order.objects
+            .select_for_update()
+            .get(pk=order.pk)
+        )
 
         if order.status not in (
             Order.Status.PROCESSING,
             Order.Status.SHIPPED,
         ):
             raise ValidationError(
-                "ثبت کد رهگیری فقط برای سفارش در حال آماده‌سازی یا ارسال‌شده مجاز است."
+                "ثبت کد رهگیری فقط برای سفارش در حال آماده‌سازی "
+                "یا ارسال‌شده مجاز است."
+            )
+
+        # تغییر وضعیت از سرویس مرکزی انجام می‌شود
+        # تا تاریخچه و زمان ارسال نیز ثبت شوند.
+        if order.status == Order.Status.PROCESSING:
+            order = change_order_status(
+                order_id=order.id,
+                new_status=Order.Status.SHIPPED,
+                changed_by=request.user,
+                description=(
+                    "سفارش با ثبت کد رهگیری به مرحله ارسال منتقل شد."
+                ),
             )
 
         order.tracking_code = tracking_code
 
-        if order.status == Order.Status.PROCESSING:
-            order.status = Order.Status.SHIPPED
-            order.shipped_at = timezone.now()
-
         order.save(
             update_fields=[
                 "tracking_code",
-                "status",
-                "shipped_at",
                 "updated_at",
             ]
         )
 
+        order.refresh_from_db()
+
         return Response(
-            OrderSerializer(order).data,
+            OrderSerializer(
+                order,
+                context={"request": request},
+            ).data,
             status=status.HTTP_200_OK,
         )
