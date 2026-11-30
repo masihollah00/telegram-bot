@@ -1,5 +1,7 @@
 
 from django.contrib import admin
+from django.db import transaction
+from django.utils import timezone
 
 from .models import (
     CustomerProfile,
@@ -37,6 +39,9 @@ class CustomerProfileAdmin(admin.ModelAdmin):
         "updated_at",
     )
 
+    list_select_related = ("user",)
+    ordering = ("-created_at",)
+
 
 @admin.register(CustomerAddress)
 class CustomerAddressAdmin(admin.ModelAdmin):
@@ -62,6 +67,15 @@ class CustomerAddressAdmin(admin.ModelAdmin):
         "postal_code",
     )
 
+    list_select_related = ("customer",)
+    ordering = ("-is_default", "-created_at")
+
+    readonly_fields = (
+        "id",
+        "created_at",
+        "updated_at",
+    )
+
 
 @admin.register(PartnerApplication)
 class PartnerApplicationAdmin(admin.ModelAdmin):
@@ -72,6 +86,7 @@ class PartnerApplicationAdmin(admin.ModelAdmin):
         "city",
         "status",
         "created_at",
+        "reviewed_by",
     )
 
     list_filter = (
@@ -85,13 +100,24 @@ class PartnerApplicationAdmin(admin.ModelAdmin):
         "owner_name",
         "phone",
         "national_id",
+        "customer__username",
     )
 
     readonly_fields = (
         "id",
         "created_at",
         "updated_at",
+        "reviewed_by",
+        "reviewed_at",
     )
+
+    list_select_related = (
+        "customer",
+        "reviewed_by",
+    )
+
+    date_hierarchy = "created_at"
+    ordering = ("-created_at",)
 
     fieldsets = (
         ("اطلاعات متقاضی", {
@@ -122,24 +148,80 @@ class PartnerApplicationAdmin(admin.ModelAdmin):
         }),
     )
 
+    @transaction.atomic
     def save_model(self, request, obj, form, change):
-        from django.utils import timezone
+        old_status = None
 
-        if change and obj.status != PartnerApplication.Status.PENDING:
-            obj.reviewed_by = request.user
-            obj.reviewed_at = timezone.now()
+        if change:
+            old_status = (
+                PartnerApplication.objects
+                .select_for_update()
+                .filter(pk=obj.pk)
+                .values_list("status", flat=True)
+                .first()
+            )
 
-        super().save_model(request, obj, form, change)
+        status_changed = (
+            not change or old_status != obj.status
+        )
+
+        if status_changed:
+            if obj.status == PartnerApplication.Status.PENDING:
+                obj.reviewed_by = None
+                obj.reviewed_at = None
+            else:
+                obj.reviewed_by = request.user
+                obj.reviewed_at = timezone.now()
+
+        super().save_model(
+            request,
+            obj,
+            form,
+            change,
+        )
+
+        latest_application = (
+            PartnerApplication.objects
+            .filter(customer=obj.customer)
+            .order_by("-created_at", "-pk")
+            .first()
+        )
+
+        if latest_application is None:
+            return
 
         profile, _ = CustomerProfile.objects.get_or_create(
             user=obj.customer
         )
 
-        if obj.status == PartnerApplication.Status.APPROVED:
-            profile.partner_status = CustomerProfile.PartnerStatus.APPROVED
-            profile.account_type = CustomerProfile.AccountType.WHOLESALE
+        latest_status = latest_application.status
 
-        elif obj.status == PartnerApplication.Status.REJECTED:
-            profile.partner_status = CustomerProfile.PartnerStatus.REJECTED
+        if latest_status == PartnerApplication.Status.APPROVED:
+            profile.partner_status = (
+                CustomerProfile.PartnerStatus.APPROVED
+            )
+            profile.account_type = (
+                CustomerProfile.AccountType.WHOLESALE
+            )
 
-        profile.save()
+        elif latest_status == PartnerApplication.Status.REJECTED:
+            profile.partner_status = (
+                CustomerProfile.PartnerStatus.REJECTED
+            )
+            profile.account_type = (
+                CustomerProfile.AccountType.RETAIL
+            )
+
+        else:
+            profile.partner_status = (
+                CustomerProfile.PartnerStatus.PENDING
+            )
+            profile.account_type = (
+                CustomerProfile.AccountType.RETAIL
+            )
+
+        profile.save(update_fields=(
+            "partner_status",
+            "account_type",
+            "updated_at",
+        ))
