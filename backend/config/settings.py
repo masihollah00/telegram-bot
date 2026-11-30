@@ -1,3 +1,4 @@
+
 import os
 from pathlib import Path
 
@@ -133,16 +134,15 @@ if DATABASE_URL:
             "بسته dj-database-url نصب نشده است."
         ) from exc
 else:
-    if not DEBUG:
-        raise RuntimeError(
-            "DATABASE_URL در محیط تولید تنظیم نشده است. "
-            "اتصال PostgreSQL را در Render بررسی کنید."
-        )
-
+    # موقت: اجرای برنامه بدون PostgreSQL
+    # SQLite روی دیسک موقت Render پایدار نیست.
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
+            "OPTIONS": {
+                "timeout": 20,
+            },
         }
     }
 
@@ -161,6 +161,12 @@ AUTH_PASSWORD_VALIDATORS = [
         "NAME": (
             "django.contrib.auth.password_validation."
             "MinimumLengthValidator"
+        ),
+    },
+    {
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "CommonPasswordValidator"
         ),
     },
     {
