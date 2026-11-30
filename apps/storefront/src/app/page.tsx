@@ -34,7 +34,7 @@ type Brand = {
 
 const API_BASE = (
   process.env.NEXT_PUBLIC_API_URL ||
-  "https://jalali-cosmetics-api.onrender.com/api/store"
+  "https://jalali-backend.onrender.com/api/store"
 ).replace(/\/+$/, "");
 
 function getItems<T>(data: unknown): T[] {
@@ -69,7 +69,7 @@ async function requestItems<T>(
 
   if (!response.ok) {
     throw new Error(
-      `دریافت اطلاعات بخش ${endpoint} ناموفق بود.`
+      `دریافت اطلاعات بخش ${endpoint} ناموفق بود. HTTP ${response.status}`
     );
   }
 
