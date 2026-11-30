@@ -1,10 +1,11 @@
+
 services:
   - type: web
-    name: jalali-cosmetics-api
+    name: jalali-backend
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: python manage.py migrate && python manage.py collectstatic --noinput && gunicorn config.wsgi:application
+    startCommand: python manage.py collectstatic --noinput && gunicorn config.wsgi:application
     healthCheckPath: /api/health/
     envVars:
       - key: PYTHON_VERSION
@@ -12,16 +13,14 @@ services:
       - key: DJANGO_DEBUG
         value: "False"
       - key: DJANGO_SECRET_KEY
-        generateValue: true
+        sync: false
       - key: DJANGO_ALLOWED_HOSTS
-        value: jalali-cosmetics-api.onrender.com
+        value: jalali-backend.onrender.com
       - key: DATABASE_URL
-        fromDatabase:
-          name: jalali-cosmetics-db
-          property: connectionString
+        sync: false
 
   - type: web
-    name: jalali-cosmetics-store
+    name: jalali-cosmetics
     runtime: node
     rootDir: apps/storefront
     buildCommand: npm install && npm run build
@@ -29,10 +28,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22
+      - key: NEXT_PUBLIC_API_BASE_URL
+        value: https://jalali-backend.onrender.com
       - key: NEXT_PUBLIC_API_URL
-        value: https://jalali-cosmetics-api.onrender.com/api/store
-
-databases:
-  - name: jalali-cosmetics-db
-    databaseName: jalali_cosmetics
-    user: jalali_admin
+        value: https://jalali-backend.onrender.com/api/store
