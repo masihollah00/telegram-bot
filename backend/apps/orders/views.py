@@ -3,33 +3,29 @@ import hashlib
 import secrets
 
 from django.db import transaction
-from django.utils import timezone
 
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.products.models import Product
-
-from .models import Order, OrderStatusHistory
+from .models import Order
 from .serializers import (
     OrderSerializer,
     OrderCreateSerializer,
 )
+from .services import change_order_status
 
 
 class CustomerOrderListCreateView(generics.ListCreateAPIView):
 
     def get_permissions(self):
-
         if self.request.method == "POST":
             return [permissions.AllowAny()]
 
         return [permissions.IsAuthenticated()]
 
     def get_queryset(self):
-
         return (
             Order.objects
             .filter(customer=self.request.user)
@@ -38,14 +34,12 @@ class CustomerOrderListCreateView(generics.ListCreateAPIView):
         )
 
     def get_serializer_class(self):
-
         if self.request.method == "POST":
             return OrderCreateSerializer
 
         return OrderSerializer
 
     def create(self, request, *args, **kwargs):
-
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -59,12 +53,16 @@ class CustomerOrderListCreateView(generics.ListCreateAPIView):
         response_data["success"] = True
         response_data["message"] = "سفارش با موفقیت ثبت شد."
 
-        # توکن خام فقط یک‌بار برای مشتری مهمان ارسال می‌شود.
+        # توکن خام فقط یک بار برای سفارش مهمان ارسال می‌شود.
         if order.customer_type == Order.CustomerType.GUEST:
-
-            response_data["guest_tracking_token"] = (
-                getattr(order, "_guest_tracking_token", None)
+            guest_token = getattr(
+                order,
+                "_guest_tracking_token",
+                None,
             )
+
+            if guest_token:
+                response_data["guest_tracking_token"] = guest_token
 
         return Response(
             response_data,
@@ -81,7 +79,6 @@ class CustomerOrderDetailView(generics.RetrieveAPIView):
     lookup_url_kwarg = "order_id"
 
     def get_queryset(self):
-
         return (
             Order.objects
             .filter(customer=self.request.user)
@@ -98,7 +95,6 @@ class CustomerOrderTrackingView(generics.RetrieveAPIView):
     lookup_url_kwarg = "order_id"
 
     def get_queryset(self):
-
         return (
             Order.objects
             .filter(customer=self.request.user)
@@ -109,6 +105,9 @@ class CustomerOrderTrackingView(generics.RetrieveAPIView):
 class GuestOrderTrackingView(APIView):
 
     permission_classes = [permissions.AllowAny]
+
+    # نرخ این محدودیت باید در settings.py تعریف شود.
+    throttle_scope = "guest_order_tracking"
 
     def post(self, request):
 
@@ -139,7 +138,6 @@ class GuestOrderTrackingView(APIView):
             })
 
         try:
-
             order = (
                 Order.objects
                 .prefetch_related("items")
@@ -151,7 +149,6 @@ class GuestOrderTrackingView(APIView):
             )
 
         except Order.DoesNotExist:
-
             raise NotFound(
                 "سفارش پیدا نشد یا اطلاعات پیگیری اشتباه است."
             )
@@ -166,41 +163,39 @@ class GuestOrderTrackingView(APIView):
             supplied_hash,
             stored_hash,
         ):
-
             raise NotFound(
                 "سفارش پیدا نشد یا اطلاعات پیگیری اشتباه است."
             )
 
-        # اطلاعات خصوصی مشتری هرگز در پاسخ عمومی قرار نمی‌گیرد.
-        return Response({
-
-            "success": True,
-
-            "order": {
-                "order_number": order.order_number,
-                "status": order.status,
-                "payment_status": order.payment_status,
-                "total_amount": order.total_amount,
-                "currency": order.currency,
-                "tracking_code": order.tracking_code,
-                "placed_at": order.placed_at,
-                "confirmed_at": order.confirmed_at,
-                "shipped_at": order.shipped_at,
-                "delivered_at": order.delivered_at,
-
-                "items": [
-                    {
-                        "product_name": item.product_name,
-                        "product_sku": item.product_sku,
-                        "quantity": item.quantity,
-                        "unit_price": item.unit_price,
-                        "line_total": item.line_total,
-                    }
-                    for item in order.items.all()
-                ],
+        # اطلاعات شخصی مشتری در پاسخ عمومی قرار نمی‌گیرد.
+        return Response(
+            {
+                "success": True,
+                "order": {
+                    "order_number": order.order_number,
+                    "status": order.status,
+                    "payment_status": order.payment_status,
+                    "total_amount": order.total_amount,
+                    "currency": order.currency,
+                    "tracking_code": order.tracking_code,
+                    "placed_at": order.placed_at,
+                    "confirmed_at": order.confirmed_at,
+                    "shipped_at": order.shipped_at,
+                    "delivered_at": order.delivered_at,
+                    "items": [
+                        {
+                            "product_name": item.product_name,
+                            "product_sku": item.product_sku,
+                            "quantity": item.quantity,
+                            "unit_price": item.unit_price,
+                            "line_total": item.line_total,
+                        }
+                        for item in order.items.all()
+                    ],
+                },
             },
-
-        }, status=status.HTTP_200_OK)
+            status=status.HTTP_200_OK,
+        )
 
 
 class CustomerOrderCancellationView(APIView):
@@ -211,7 +206,6 @@ class CustomerOrderCancellationView(APIView):
     def post(self, request, order_id):
 
         try:
-
             order = (
                 Order.objects
                 .select_for_update()
@@ -222,97 +216,40 @@ class CustomerOrderCancellationView(APIView):
             )
 
         except Order.DoesNotExist:
-
             raise NotFound("سفارش موردنظر پیدا نشد.")
 
+        # لغو توسط مشتری فقط در وضعیت اولیه مجاز است.
         if order.status != Order.Status.PENDING:
+            raise ValidationError({
+                "status": "این سفارش دیگر در وضعیت قابل لغو نیست."
+            })
 
-            raise ValidationError(
-                "این سفارش دیگر در وضعیت قابل لغو نیست."
-            )
-
-        if order.payment_status not in (
-            Order.PaymentStatus.UNPAID,
-            Order.PaymentStatus.FAILED,
-        ):
-
-            raise ValidationError(
-                "وضعیت پرداخت سفارش اجازه لغو خودکار را نمی‌دهد."
-            )
-
-        order_items = list(
-            order.items.select_related("product").all()
-        )
-
-        product_ids = [
-            item.product_id
-            for item in order_items
-        ]
-
-        products = list(
-            Product.objects
-            .select_for_update()
-            .filter(id__in=product_ids)
-            .order_by("id")
-        )
-
-        product_map = {
-            product.id: product
-            for product in products
-        }
-
-        for item in order_items:
-
-            product = product_map.get(item.product_id)
-
-            if product is None:
-
-                raise ValidationError(
-                    "یکی از محصولات سفارش دیگر در دسترس نیست."
-                )
-
-            product.stock_quantity += item.quantity
-
-            product.save(
-                update_fields=[
-                    "stock_quantity",
-                    "availability",
-                    "updated_at",
-                ]
-            )
-
-        old_status = order.status
-
-        order.status = Order.Status.CANCELLED
-        order.cancelled_at = timezone.now()
-
-        order.save(
-            update_fields=[
-                "status",
-                "cancelled_at",
-                "updated_at",
-            ]
-        )
-
-        OrderStatusHistory.objects.create(
-            order=order,
-            old_status=old_status,
+        # تغییر وضعیت، تاریخچه و بازگشت موجودی
+        # همگی توسط سرویس مرکزی انجام می‌شوند.
+        order = change_order_status(
+            order_id=order.id,
             new_status=Order.Status.CANCELLED,
+            changed_by=request.user,
             description=(
                 "سفارش توسط مشتری لغو شد و موجودی محصولات "
                 "به انبار بازگردانده شد."
             ),
-            changed_by=request.user,
         )
 
-        return Response({
+        order = (
+            Order.objects
+            .prefetch_related("items", "status_history")
+            .get(id=order.id)
+        )
 
-            "success": True,
-            "message": "سفارش لغو شد و موجودی به انبار برگشت.",
-
-            "order": OrderSerializer(
-                order,
-                context={"request": request},
-            ).data,
-
-        }, status=status.HTTP_200_OK)
+        return Response(
+            {
+                "success": True,
+                "message": "سفارش لغو شد و موجودی به انبار برگشت.",
+                "order": OrderSerializer(
+                    order,
+                    context={"request": request},
+                ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
