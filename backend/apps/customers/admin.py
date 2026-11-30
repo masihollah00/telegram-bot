@@ -1,5 +1,6 @@
 
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
@@ -12,6 +13,7 @@ from .models import (
 
 @admin.register(CustomerProfile)
 class CustomerProfileAdmin(admin.ModelAdmin):
+
     list_display = (
         "user",
         "account_type",
@@ -45,6 +47,7 @@ class CustomerProfileAdmin(admin.ModelAdmin):
 
 @admin.register(CustomerAddress)
 class CustomerAddressAdmin(admin.ModelAdmin):
+
     list_display = (
         "title",
         "customer",
@@ -79,6 +82,7 @@ class CustomerAddressAdmin(admin.ModelAdmin):
 
 @admin.register(PartnerApplication)
 class PartnerApplicationAdmin(admin.ModelAdmin):
+
     list_display = (
         "business_name",
         "owner_name",
@@ -148,18 +152,40 @@ class PartnerApplicationAdmin(admin.ModelAdmin):
         }),
     )
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(
+            super().get_readonly_fields(request, obj)
+        )
+
+        if obj is not None:
+            fields.append("customer")
+
+        return tuple(fields)
+
     @transaction.atomic
     def save_model(self, request, obj, form, change):
+        User = get_user_model()
+
+        # ابتدا حساب مشتری قفل می‌شود تا عملیات مربوط
+        # به درخواست‌های او به ترتیب انجام شوند.
+        customer = User.objects.select_for_update().get(
+            pk=obj.customer_id
+        )
+
+        obj.customer = customer
+
         old_status = None
 
         if change:
-            old_status = (
+            old_application = (
                 PartnerApplication.objects
                 .select_for_update()
                 .filter(pk=obj.pk)
-                .values_list("status", flat=True)
                 .first()
             )
+
+            if old_application is not None:
+                old_status = old_application.status
 
         status_changed = (
             not change or old_status != obj.status
@@ -180,9 +206,10 @@ class PartnerApplicationAdmin(admin.ModelAdmin):
             change,
         )
 
+        # وضعیت پروفایل بر اساس جدیدترین درخواست تعیین می‌شود.
         latest_application = (
             PartnerApplication.objects
-            .filter(customer=obj.customer)
+            .filter(customer=customer)
             .order_by("-created_at", "-pk")
             .first()
         )
@@ -191,37 +218,70 @@ class PartnerApplicationAdmin(admin.ModelAdmin):
             return
 
         profile, _ = CustomerProfile.objects.get_or_create(
-            user=obj.customer
+            user=customer
         )
 
-        latest_status = latest_application.status
+        profile = (
+            CustomerProfile.objects
+            .select_for_update()
+            .get(pk=profile.pk)
+        )
 
-        if latest_status == PartnerApplication.Status.APPROVED:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.APPROVED
-            )
-            profile.account_type = (
-                CustomerProfile.AccountType.WHOLESALE
-            )
+        # اطلاعات کسب‌وکار با آخرین درخواست هماهنگ می‌شود.
+        profile.business_name = latest_application.business_name
+        profile.national_id = latest_application.national_id
+        profile.business_license_number = (
+            latest_application.business_license_number
+        )
+        profile.business_phone = latest_application.phone
+        profile.province = latest_application.province
+        profile.city = latest_application.city
 
-        elif latest_status == PartnerApplication.Status.REJECTED:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.REJECTED
-            )
-            profile.account_type = (
-                CustomerProfile.AccountType.RETAIL
-            )
+        # تعلیق دستی حساب با بررسی درخواست بازنویسی نمی‌شود.
+        if (
+            profile.partner_status
+            != CustomerProfile.PartnerStatus.SUSPENDED
+        ):
+            latest_status = latest_application.status
 
+            if latest_status == PartnerApplication.Status.APPROVED:
+                profile.partner_status = (
+                    CustomerProfile.PartnerStatus.APPROVED
+                )
+                profile.account_type = (
+                    CustomerProfile.AccountType.WHOLESALE
+                )
+
+            elif latest_status == PartnerApplication.Status.REJECTED:
+                profile.partner_status = (
+                    CustomerProfile.PartnerStatus.REJECTED
+                )
+                profile.account_type = (
+                    CustomerProfile.AccountType.RETAIL
+                )
+
+            else:
+                profile.partner_status = (
+                    CustomerProfile.PartnerStatus.PENDING
+                )
+                profile.account_type = (
+                    CustomerProfile.AccountType.RETAIL
+                )
         else:
-            profile.partner_status = (
-                CustomerProfile.PartnerStatus.PENDING
-            )
             profile.account_type = (
                 CustomerProfile.AccountType.RETAIL
             )
 
-        profile.save(update_fields=(
-            "partner_status",
-            "account_type",
-            "updated_at",
-        ))
+        profile.save(
+            update_fields=(
+                "business_name",
+                "national_id",
+                "business_license_number",
+                "business_phone",
+                "province",
+                "city",
+                "partner_status",
+                "account_type",
+                "updated_at",
+            )
+        )
