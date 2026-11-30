@@ -1,4 +1,5 @@
 
+from django.db import transaction
 from rest_framework import serializers
 
 from .models import (
@@ -6,6 +7,42 @@ from .models import (
     CustomerAddress,
     PartnerApplication,
 )
+
+
+def normalize_phone(value):
+    value = str(value).translate(
+        str.maketrans(
+            "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+            "01234567890123456789",
+        )
+    )
+
+    for char in (" ", "-", "(", ")", "."):
+        value = value.replace(char, "")
+
+    if value.count("+") > 1:
+        raise serializers.ValidationError(
+            "شماره تماس معتبر نیست."
+        )
+
+    if "+" in value and not value.startswith("+"):
+        raise serializers.ValidationError(
+            "علامت کشور باید ابتدای شماره باشد."
+        )
+
+    digits = value[1:] if value.startswith("+") else value
+
+    if not digits.isascii() or not digits.isdigit():
+        raise serializers.ValidationError(
+            "شماره تماس فقط باید شامل اعداد باشد."
+        )
+
+    if not 10 <= len(digits) <= 15:
+        raise serializers.ValidationError(
+            "طول شماره تماس معتبر نیست."
+        )
+
+    return value
 
 
 class CustomerProfileSerializer(serializers.ModelSerializer):
@@ -53,18 +90,43 @@ class CustomerAddressSerializer(serializers.ModelSerializer):
         )
 
     def validate_recipient_phone(self, value):
-        value = value.strip().replace(" ", "").replace("-", "")
+        return normalize_phone(value)
 
-        if not value.replace("+", "").isdigit():
-            raise serializers.ValidationError("شماره تماس معتبر نیست.")
+    def validate_title(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError(
+                "عنوان آدرس الزامی است."
+            )
+        return value
 
-        if not 10 <= len(value) <= 15:
-            raise serializers.ValidationError("طول شماره تماس معتبر نیست.")
+    def validate_recipient_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError(
+                "نام گیرنده الزامی است."
+            )
+        return value
+
+    def validate_postal_code(self, value):
+        value = value.translate(
+            str.maketrans(
+                "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+                "01234567890123456789",
+            )
+        ).strip()
+
+        if not value.isdigit():
+            raise serializers.ValidationError(
+                "کد پستی باید عددی باشد."
+            )
 
         return value
 
 
-class PartnerApplicationSerializer(serializers.ModelSerializer):
+class PartnerApplicationSerializer(
+    serializers.ModelSerializer
+):
     national_id = serializers.CharField(
         write_only=True,
         max_length=20,
@@ -96,58 +158,119 @@ class PartnerApplicationSerializer(serializers.ModelSerializer):
             "created_at",
         )
 
-    def validate_phone(self, value):
-        value = value.strip().replace(" ", "").replace("-", "")
-
-        if not value.replace("+", "").isdigit():
-            raise serializers.ValidationError("شماره تماس معتبر نیست.")
-
-        if not 10 <= len(value) <= 15:
-            raise serializers.ValidationError("شماره تماس معتبر نیست.")
-
+    def validate_business_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError(
+                "نام کسب‌وکار الزامی است."
+            )
         return value
 
-    def validate_national_id(self, value):
+    def validate_owner_name(self, value):
         value = value.strip()
+        if not value:
+            raise serializers.ValidationError(
+                "نام مالک الزامی است."
+            )
+        return value
 
-        if not value.isdigit():
-            raise serializers.ValidationError("کد ملی باید فقط شامل عدد باشد.")
+    def validate_phone(self, value):
+        return normalize_phone(value)
+
+    def validate_national_id(self, value):
+        value = value.translate(
+            str.maketrans(
+                "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+                "01234567890123456789",
+            )
+        ).strip()
+
+        if not value.isascii() or not value.isdigit():
+            raise serializers.ValidationError(
+                "کد ملی باید فقط شامل عدد باشد."
+            )
 
         if not 8 <= len(value) <= 12:
-            raise serializers.ValidationError("کد ملی معتبر نیست.")
+            raise serializers.ValidationError(
+                "طول کد ملی معتبر نیست."
+            )
 
         return value
 
     def validate(self, attrs):
         request = self.context.get("request")
 
-        if request and request.user.is_authenticated:
+        if not request or not request.user.is_authenticated:
+            raise serializers.ValidationError(
+                "برای ثبت درخواست باید وارد حساب شوید."
+            )
+
+        if self.instance is None:
             has_pending = PartnerApplication.objects.filter(
                 customer=request.user,
                 status=PartnerApplication.Status.PENDING,
             ).exists()
 
-            if has_pending and self.instance is None:
+            if has_pending:
                 raise serializers.ValidationError(
                     "شما یک درخواست همکاری در حال بررسی دارید."
                 )
 
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         request = self.context["request"]
+        user = request.user
+
+        # قفل حساب برای جلوگیری از ثبت هم‌زمان درخواست تکراری
+        type(user).objects.select_for_update().get(
+            pk=user.pk
+        )
+
+        has_pending = PartnerApplication.objects.filter(
+            customer=user,
+            status=PartnerApplication.Status.PENDING,
+        ).exists()
+
+        if has_pending:
+            raise serializers.ValidationError(
+                "شما یک درخواست همکاری در حال بررسی دارید."
+            )
+
+        profile, _ = CustomerProfile.objects.get_or_create(
+            user=user,
+        )
 
         application = PartnerApplication.objects.create(
-            customer=request.user,
+            customer=user,
             status=PartnerApplication.Status.PENDING,
             **validated_data,
         )
 
-        profile, _ = CustomerProfile.objects.get_or_create(
-            user=request.user,
+        profile.partner_status = (
+            CustomerProfile.PartnerStatus.PENDING
         )
+        profile.business_name = application.business_name
+        profile.national_id = application.national_id
+        profile.business_license_number = (
+            application.business_license_number
+        )
+        profile.business_phone = application.phone
+        profile.province = application.province
+        profile.city = application.city
 
-        profile.partner_status = CustomerProfile.PartnerStatus.PENDING
-        profile.save(update_fields=["partner_status", "updated_at"])
+        profile.save(
+            update_fields=[
+                "partner_status",
+                "business_name",
+                "national_id",
+                "business_license_number",
+                "business_phone",
+                "province",
+                "city",
+                "updated_at",
+            ]
+        )
 
         return application
