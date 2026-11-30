@@ -1,4 +1,3 @@
-
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
@@ -30,7 +29,10 @@ def lock_customer(user):
 class CustomerProfileView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @transaction.atomic
     def get(self, request):
+        lock_customer(request.user)
+
         profile, _ = CustomerProfile.objects.get_or_create(
             user=request.user,
         )
@@ -80,13 +82,11 @@ class CustomerAddressDetailView(
     @transaction.atomic
     def perform_update(self, serializer):
         lock_customer(self.request.user)
-
         serializer.save()
 
     @transaction.atomic
     def perform_destroy(self, instance):
         lock_customer(self.request.user)
-
         instance.delete()
 
 
