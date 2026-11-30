@@ -58,6 +58,12 @@ type ModuleItem = {
   icon: LucideIcon;
 };
 
+type SessionStatus =
+  | "checking"
+  | "authenticated"
+  | "unauthenticated"
+  | "error";
+
 const MODULES: ModuleItem[] = [
   {
     id: "overview",
@@ -176,16 +182,19 @@ const INTEGRATED_MODULES = [
 async function readJson(response: Response): Promise<any> {
   const contentType = response.headers.get("content-type") || "";
 
-  if (contentType.includes("json")) {
-    return response.json().catch(() => ({}));
+  if (!contentType.includes("json")) {
+    const responseText = await response.text().catch(() => "");
+    throw new Error(
+      responseText.slice(0, 300) ||
+      `پاسخ سرور JSON نیست. HTTP ${response.status}`
+    );
   }
 
-  const responseText = await response.text().catch(() => "");
-
-  throw new Error(
-    responseText.slice(0, 300) ||
-    `خطای HTTP ${response.status}`
-  );
+  try {
+    return await response.json();
+  } catch {
+    throw new Error("پاسخ JSON سرور قابل خواندن نیست.");
+  }
 }
 
 async function getCsrfToken(): Promise<string> {
@@ -201,15 +210,16 @@ async function getCsrfToken(): Promise<string> {
 
   if (!response.ok) {
     throw new Error(
-      data?.detail || data?.message ||
-      "دریافت توکن امنیتی ناموفق بود."
+      data?.detail ||
+      data?.message ||
+      `دریافت توکن امنیتی ناموفق بود. HTTP ${response.status}`
     );
   }
 
   const token = data?.csrfToken || data?.csrf_token || "";
 
-  if (!token) {
-    throw new Error("توکن امنیتی دریافت نشد.");
+  if (typeof token !== "string" || !token.trim()) {
+    throw new Error("توکن امنیتی از سرور دریافت نشد.");
   }
 
   return token;
@@ -217,14 +227,15 @@ async function getCsrfToken(): Promise<string> {
 
 export default function AdminDashboardPage() {
   const [admin, setAdmin] = useState<any>(null);
-  const [checking, setChecking] = useState(true);
+  const [sessionStatus, setSessionStatus] =
+    useState<SessionStatus>("checking");
   const [error, setError] = useState("");
   const [mobileMenu, setMobileMenu] = useState(false);
   const [logoutLoading, setLogoutLoading] = useState(false);
   const [active, setActive] = useState("overview");
 
   const checkSession = useCallback(async () => {
-    setChecking(true);
+    setSessionStatus("checking");
     setError("");
 
     try {
@@ -236,23 +247,36 @@ export default function AdminDashboardPage() {
         },
       });
 
-      const data = await readJson(response);
-
-      if (!response.ok || !data?.success || !data?.user) {
+      if (response.status === 401 || response.status === 403) {
         setAdmin(null);
+        setSessionStatus("unauthenticated");
         return;
       }
 
+      if (!response.ok) {
+        throw new Error(
+          `بررسی نشست با خطای سرور مواجه شد. HTTP ${response.status}`
+        );
+      }
+
+      const data = await readJson(response);
+
+      if (!data?.success || !data?.user) {
+        throw new Error(
+          "ساختار پاسخ احراز هویت سرور معتبر نیست."
+        );
+      }
+
       setAdmin(data.user);
+      setSessionStatus("authenticated");
     } catch (e) {
       setAdmin(null);
+      setSessionStatus("error");
       setError(
         e instanceof Error
           ? e.message
-          : "بررسی نشست مدیر ناموفق بود."
+          : "ارتباط با سرور برای بررسی نشست برقرار نشد."
       );
-    } finally {
-      setChecking(false);
     }
   }, []);
 
@@ -279,22 +303,21 @@ export default function AdminDashboardPage() {
         },
       });
 
-      const data = await readJson(response);
-
       if (!response.ok) {
+        const data = await readJson(response);
         throw new Error(
           data?.detail ||
           data?.message ||
-          `خروج ناموفق بود: HTTP ${response.status}`
+          `خروج ناموفق بود. HTTP ${response.status}`
         );
       }
 
-      window.location.href = "/";
+      window.location.href = "/admin/login";
     } catch (e) {
       setError(
         e instanceof Error
           ? e.message
-          : "خروج ناموفق بود."
+          : "خروج از حساب ناموفق بود."
       );
     } finally {
       setLogoutLoading(false);
@@ -429,7 +452,7 @@ export default function AdminDashboardPage() {
     }
   }
 
-  if (checking) {
+  if (sessionStatus === "checking") {
     return (
       <main
         dir="rtl"
@@ -448,7 +471,52 @@ export default function AdminDashboardPage() {
     );
   }
 
-  if (!admin) {
+  if (sessionStatus === "error") {
+    return (
+      <main
+        dir="rtl"
+        className="flex min-h-screen items-center justify-center bg-[#080808] px-5 text-white"
+      >
+        <div className="w-full max-w-md rounded-3xl border border-red-500/20 bg-[#151310] p-8 text-center">
+          <AlertTriangle
+            size={42}
+            className="mx-auto text-red-300"
+          />
+
+          <h1 className="mt-5 text-xl font-black text-[#e4bd8c]">
+            خطا در ارتباط با سرور
+          </h1>
+
+          <p className="mt-3 text-sm leading-7 text-white/50">
+            در بررسی نشست مدیریت مشکلی رخ داده است. این خطا به معنی خروج از حساب نیست.
+          </p>
+
+          {error && (
+            <p className="mt-4 break-words rounded-xl bg-red-500/10 p-3 text-xs leading-6 text-red-300">
+              {error}
+            </p>
+          )}
+
+          <button
+            onClick={() => void checkSession()}
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] p-4 font-bold text-black"
+          >
+            <RefreshCw size={17} />
+            تلاش مجدد
+          </button>
+
+          <a
+            href="/admin/login"
+            className="mt-3 block rounded-xl border border-white/10 p-3 text-sm text-white/60"
+          >
+            رفتن به صفحه ورود مدیر
+          </a>
+        </div>
+      </main>
+    );
+  }
+
+  if (sessionStatus === "unauthenticated" || !admin) {
     return (
       <main
         dir="rtl"
@@ -465,24 +533,18 @@ export default function AdminDashboardPage() {
           </h1>
 
           <p className="mt-3 text-sm leading-7 text-white/50">
-            برای مشاهده داشبورد باید ابتدا وارد حساب مدیر شوید.
+            نشست مدیریتی فعالی پیدا نشد. برای مشاهده داشبورد ابتدا وارد حساب مدیر شوید.
           </p>
 
-          {error && (
-            <p className="mt-4 rounded-xl bg-red-500/10 p-3 text-xs text-red-300">
-              {error}
-            </p>
-          )}
-
           <a
-            href="/"
+            href="/admin/login"
             className="mt-6 block rounded-xl bg-gradient-to-l from-[#e5c18e] to-[#a97845] p-4 font-bold text-black"
           >
-            بازگشت به صفحه ورود
+            ورود به حساب مدیریت
           </a>
 
           <button
-            onClick={checkSession}
+            onClick={() => void checkSession()}
             className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 p-3 text-sm text-white/60"
           >
             <RefreshCw size={15} />
@@ -527,6 +589,7 @@ export default function AdminDashboardPage() {
 
             <button
               onClick={() => setMobileMenu(false)}
+              aria-label="بستن منو"
               className="rounded-lg border border-white/10 p-2 lg:hidden"
             >
               <X size={18} />
@@ -614,6 +677,7 @@ export default function AdminDashboardPage() {
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setMobileMenu(true)}
+                aria-label="باز کردن منو"
                 className="rounded-xl border border-white/10 p-2 lg:hidden"
               >
                 <Menu size={19} />
@@ -631,10 +695,14 @@ export default function AdminDashboardPage() {
             </div>
 
             <button
-              onClick={checkSession}
-              className="flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs text-white/60 hover:bg-white/5"
+              onClick={() => void checkSession()}
+              disabled={sessionStatus === "checking"}
+              className="flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-xs text-white/60 hover:bg-white/5 disabled:opacity-50"
             >
-              <RefreshCw size={14} />
+              <RefreshCw
+                size={14}
+                className={sessionStatus === "checking" ? "animate-spin" : ""}
+              />
               <span className="hidden sm:inline">
                 بررسی نشست
               </span>
