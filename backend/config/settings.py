@@ -61,10 +61,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-
     "rest_framework",
     "corsheaders",
-
     "apps.core",
     "apps.products",
     "apps.orders",
@@ -134,8 +132,6 @@ if DATABASE_URL:
             "بسته dj-database-url نصب نشده است."
         ) from exc
 else:
-    # موقت: اجرای برنامه بدون PostgreSQL
-    # SQLite روی دیسک موقت Render پایدار نیست.
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
@@ -161,12 +157,6 @@ AUTH_PASSWORD_VALIDATORS = [
         "NAME": (
             "django.contrib.auth.password_validation."
             "MinimumLengthValidator"
-        ),
-    },
-    {
-        "NAME": (
-            "django.contrib.auth.password_validation."
-            "CommonPasswordValidator"
         ),
     },
     {
@@ -224,22 +214,17 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.AllowAny",
     ],
-
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
         "rest_framework.authentication.BasicAuthentication",
     ],
-
     "DEFAULT_PAGINATION_CLASS": (
         "rest_framework.pagination.PageNumberPagination"
     ),
-
     "PAGE_SIZE": 24,
-
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.ScopedRateThrottle",
     ],
-
     "DEFAULT_THROTTLE_RATES": {
         "admin_write": "60/hour",
         "admin_upload": "20/hour",
@@ -317,11 +302,9 @@ if not DEBUG:
         "SECURE_SSL_REDIRECT",
         True,
     )
-
     SECURE_HSTS_SECONDS = int(
         os.getenv("SECURE_HSTS_SECONDS", "31536000")
     )
-
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = False
 else:
