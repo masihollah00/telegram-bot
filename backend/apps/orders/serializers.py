@@ -115,6 +115,7 @@ class OrderCreateSerializer(serializers.Serializer):
 
     customer_phone = serializers.CharField(
         max_length=20,
+        trim_whitespace=True,
     )
 
     customer_email = serializers.EmailField(
@@ -124,14 +125,17 @@ class OrderCreateSerializer(serializers.Serializer):
 
     province = serializers.CharField(
         max_length=100,
+        trim_whitespace=True,
     )
 
     city = serializers.CharField(
         max_length=100,
+        trim_whitespace=True,
     )
 
     postal_code = serializers.CharField(
         max_length=20,
+        trim_whitespace=True,
     )
 
     shipping_address = serializers.CharField(
@@ -151,20 +155,36 @@ class OrderCreateSerializer(serializers.Serializer):
 
     def validate_customer_phone(self, value):
 
-        normalized = (
-            value.strip()
-            .replace(" ", "")
-            .replace("-", "")
+        digit_map = str.maketrans(
+            "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+            "01234567890123456789",
         )
 
-        if not normalized.replace("+", "").isdigit():
+        normalized = value.translate(digit_map).strip()
+
+        for separator in (" ", "-", "(", ")", "."):
+            normalized = normalized.replace(separator, "")
+
+        if normalized.count("+") > 1:
             raise serializers.ValidationError(
                 "شماره تماس معتبر نیست."
             )
 
-        if not 10 <= len(normalized) <= 15:
+        if "+" in normalized and not normalized.startswith("+"):
             raise serializers.ValidationError(
-                "طول شماره تماس معتبر نیست."
+                "علامت مثبت فقط می‌تواند ابتدای شماره باشد."
+            )
+
+        digits = normalized[1:] if normalized.startswith("+") else normalized
+
+        if not digits.isascii() or not digits.isdigit():
+            raise serializers.ValidationError(
+                "شماره تماس معتبر نیست."
+            )
+
+        if not 10 <= len(digits) <= 15:
+            raise serializers.ValidationError(
+                "طول شماره تماس باید بین ۱۰ تا ۱۵ رقم باشد."
             )
 
         return normalized
@@ -346,8 +366,7 @@ class OrderCreateSerializer(serializers.Serializer):
             changed_by=user,
         )
 
-        # این مقدار فقط برای تحویل یک‌باره به View نگهداری می‌شود.
-        # مقدار خام توکن در دیتابیس ذخیره نمی‌شود.
+        # توکن خام فقط برای تحویل یک‌باره به View نگهداری می‌شود.
         order._guest_tracking_token = raw_tracking_token
 
         return order
