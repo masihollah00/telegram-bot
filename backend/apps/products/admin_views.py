@@ -9,6 +9,11 @@ from rest_framework.parsers import (
 )
 from rest_framework.permissions import IsAdminUser
 
+from apps.core.throttles import (
+    AdminUserRateThrottle,
+    AdminUploadRateThrottle,
+)
+
 from .models import (
     Product,
     ProductCategory,
@@ -24,13 +29,9 @@ from .serializers import (
 )
 
 
-# =========================================================
-# BASE ADMIN VIEWSET
-# =========================================================
-
 class AdminBaseViewSet(viewsets.ModelViewSet):
     """
-    پایه مشترک مدیریت محصولات فروشگاه JALALI
+    پایه مشترک مدیریت محصولات JALALI.
     """
 
     permission_classes = [IsAdminUser]
@@ -48,19 +49,28 @@ class AdminBaseViewSet(viewsets.ModelViewSet):
 
     ordering = ["-pk"]
 
+    def get_throttles(self):
+        if self.request.method in ("GET", "HEAD", "OPTIONS"):
+            return []
 
-# =========================================================
-# CATEGORY ADMIN SERIALIZER
-# =========================================================
+        throttles = [
+            AdminUserRateThrottle(),
+        ]
+
+        if self.__class__ is AdminProductImageViewSet:
+            throttles.append(
+                AdminUploadRateThrottle()
+            )
+
+        return throttles
+
 
 class AdminProductCategorySerializer(
     serializers.ModelSerializer
 ):
-
     class Meta:
         model = ProductCategory
         fields = "__all__"
-
         read_only_fields = (
             "id",
             "created_at",
@@ -68,32 +78,20 @@ class AdminProductCategorySerializer(
         )
 
 
-# =========================================================
-# BRAND ADMIN SERIALIZER
-# =========================================================
-
 class AdminProductBrandSerializer(
     serializers.ModelSerializer
 ):
-
     class Meta:
         model = ProductBrand
         fields = "__all__"
-
         read_only_fields = (
             "id",
             "created_at",
         )
 
 
-# =========================================================
-# CATEGORY ADMIN VIEWSET
-# =========================================================
-
 class AdminProductCategoryViewSet(AdminBaseViewSet):
-
     serializer_class = AdminProductCategorySerializer
-
     queryset = ProductCategory.objects.all()
 
     search_fields = [
@@ -111,26 +109,18 @@ class AdminProductCategoryViewSet(AdminBaseViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-
         active = self.request.query_params.get("active")
 
         if active in ("true", "1"):
             queryset = queryset.filter(is_active=True)
-
         elif active in ("false", "0"):
             queryset = queryset.filter(is_active=False)
 
         return queryset
 
 
-# =========================================================
-# BRAND ADMIN VIEWSET
-# =========================================================
-
 class AdminProductBrandViewSet(AdminBaseViewSet):
-
     serializer_class = AdminProductBrandSerializer
-
     queryset = ProductBrand.objects.all()
 
     search_fields = [
@@ -146,24 +136,17 @@ class AdminProductBrandViewSet(AdminBaseViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-
         active = self.request.query_params.get("active")
 
         if active in ("true", "1"):
             queryset = queryset.filter(is_active=True)
-
         elif active in ("false", "0"):
             queryset = queryset.filter(is_active=False)
 
         return queryset
 
 
-# =========================================================
-# PRODUCT ADMIN VIEWSET
-# =========================================================
-
 class AdminProductViewSet(AdminBaseViewSet):
-
     serializer_class = ProductAdminSerializer
 
     search_fields = [
@@ -186,68 +169,47 @@ class AdminProductViewSet(AdminBaseViewSet):
     ]
 
     def get_queryset(self):
-
         queryset = (
             Product.objects
-            .select_related(
-                "category",
-                "brand",
-            )
-            .prefetch_related(
-                "gallery",
-                "price_tiers",
-            )
+            .select_related("category", "brand")
+            .prefetch_related("gallery", "price_tiers")
         )
 
         params = self.request.query_params
 
-        # Category filter
         category = params.get("category")
-
         if category:
             queryset = queryset.filter(
                 Q(category__slug=category)
                 | Q(category__id=category)
             )
 
-        # Brand filter
         brand = params.get("brand")
-
         if brand:
             queryset = queryset.filter(
                 Q(brand__slug=brand)
                 | Q(brand__id=brand)
             )
 
-        # Active filter
         active = params.get("active")
-
         if active in ("true", "1"):
             queryset = queryset.filter(is_active=True)
-
         elif active in ("false", "0"):
             queryset = queryset.filter(is_active=False)
 
-        # Featured filter
         featured = params.get("featured")
-
         if featured in ("true", "1"):
             queryset = queryset.filter(is_featured=True)
-
         elif featured in ("false", "0"):
             queryset = queryset.filter(is_featured=False)
 
-        # SKU exact filter
         sku = params.get("sku")
-
         if sku:
             queryset = queryset.filter(
                 sku__iexact=sku.strip()
             )
 
-        # Availability filter
         availability = params.get("availability")
-
         if availability in (
             Product.Availability.IN_STOCK,
             Product.Availability.OUT_OF_STOCK,
@@ -256,14 +218,11 @@ class AdminProductViewSet(AdminBaseViewSet):
                 availability=availability
             )
 
-        # Stock filters
         stock = params.get("stock")
-
         if stock == "available":
             queryset = queryset.filter(
                 stock_quantity__gt=0
             )
-
         elif stock == "empty":
             queryset = queryset.filter(
                 stock_quantity=0
@@ -272,12 +231,7 @@ class AdminProductViewSet(AdminBaseViewSet):
         return queryset
 
 
-# =========================================================
-# PRODUCT IMAGE ADMIN VIEWSET
-# =========================================================
-
 class AdminProductImageViewSet(AdminBaseViewSet):
-
     serializer_class = ProductImageAdminSerializer
 
     queryset = (
@@ -298,41 +252,24 @@ class AdminProductImageViewSet(AdminBaseViewSet):
     ]
 
     def get_queryset(self):
-
         queryset = super().get_queryset()
 
-        product_id = self.request.query_params.get(
-            "product"
-        )
-
+        product_id = self.request.query_params.get("product")
         if product_id:
             queryset = queryset.filter(
                 product_id=product_id
             )
 
-        primary = self.request.query_params.get(
-            "primary"
-        )
-
+        primary = self.request.query_params.get("primary")
         if primary in ("true", "1"):
-            queryset = queryset.filter(
-                is_primary=True
-            )
-
+            queryset = queryset.filter(is_primary=True)
         elif primary in ("false", "0"):
-            queryset = queryset.filter(
-                is_primary=False
-            )
+            queryset = queryset.filter(is_primary=False)
 
         return queryset
 
 
-# =========================================================
-# PRODUCT PRICE TIER ADMIN VIEWSET
-# =========================================================
-
 class AdminProductPriceTierViewSet(AdminBaseViewSet):
-
     serializer_class = ProductPriceTierAdminSerializer
 
     queryset = (
@@ -353,30 +290,18 @@ class AdminProductPriceTierViewSet(AdminBaseViewSet):
     ]
 
     def get_queryset(self):
-
         queryset = super().get_queryset()
 
-        product_id = self.request.query_params.get(
-            "product"
-        )
-
+        product_id = self.request.query_params.get("product")
         if product_id:
             queryset = queryset.filter(
                 product_id=product_id
             )
 
-        active = self.request.query_params.get(
-            "active"
-        )
-
+        active = self.request.query_params.get("active")
         if active in ("true", "1"):
-            queryset = queryset.filter(
-                is_active=True
-            )
-
+            queryset = queryset.filter(is_active=True)
         elif active in ("false", "0"):
-            queryset = queryset.filter(
-                is_active=False
-            )
+            queryset = queryset.filter(is_active=False)
 
         return queryset
